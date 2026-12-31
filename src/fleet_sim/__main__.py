@@ -1,34 +1,66 @@
-"""Demo: one good simulated delivery, then one with a wrong count."""
+"""Demo: simulated robots share two simulated stations and a database."""
 
+import argparse
 import asyncio
+from pathlib import Path
 
-from fleet_sim.handoff import Handoff
-from fleet_sim.manager import FleetManager
-from fleet_sim.orders import Order
-from fleet_sim.robot import Robot
+from fleet_sim.database import Database
+from fleet_sim.docks import Dock
+from fleet_sim.manager import MAX_ROBOTS, FleetManager
 from fleet_sim.station import Station
 
+DEMO_FILE = Path("demo.db")  # made new on every run
 
-def print_result(order: Order, handoff: Handoff) -> None:
-    print(f"[simulated] order {order.order_id}: {order.status.value}")
-    next_stages = handoff.history[1:]
-    for (stage, start), (_, end) in zip(handoff.history, next_stages):
-        print(f"    {stage.value:<11}{end - start:.2f} s")
-    print(f"    delivered: {order.delivered.value}")
-    if order.failure_reason:
-        print(f"    reason: {order.failure_reason}")
-
-
-async def run_demo(order: Order, count_error: int = 0) -> None:
-    async with Station(port=0, count_error=count_error) as station:
-        manager = FleetManager(Robot("robot-1", port=station.port))
-        handoff = await manager.run_order(order)
-    print_result(order, handoff)
+# Order ID, quantity, station. Station Z does not exist, on purpose.
+DEMO_ORDERS = [
+    (101, 5, "A"),
+    (102, 8, "A"),
+    (103, 3, "B"),
+    (104, 12, "A"),
+    (105, 7, "Z"),
+    (106, 20, "B"),
+    (107, 1, "A"),
+    (108, 9, "B"),
+]
 
 
-async def main() -> None:
-    await run_demo(Order(order_id=1, quantity=5))
-    await run_demo(Order(order_id=2, quantity=8), count_error=-1)
+def print_results(database: Database) -> None:
+    print("order  station  robot    status    delivered  waited for turn")
+    for row in database.get_orders():
+        stages = {
+            stage["stage"]: stage["seconds"]
+            for stage in database.get_stages(row["order_id"])
+        }
+        waited = f"{stages['WAIT_TURN']:.2f} s" if stages else "-"
+        print(
+            f"{row['order_id']:<7}{row['station']:<9}{row['robot']:<9}"
+            f"{row['status']:<10}{row['delivered']:<11}{waited}"
+        )
+        if row["failure_reason"]:
+            print(f"       reason: {row['failure_reason']}")
 
 
-asyncio.run(main())
+async def main(robot_count: int) -> None:
+    DEMO_FILE.unlink(missing_ok=True)
+    database = Database(str(DEMO_FILE))
+    for order_id, quantity, station in DEMO_ORDERS:
+        database.add_order(order_id, quantity, station)
+
+    print(f"[simulated] {robot_count} robot(s), 2 stations, "
+          f"{len(DEMO_ORDERS)} orders")
+    async with Station(port=0) as a, Station(port=0) as b:
+        docks = [Dock("A", a.port), Dock("B", b.port)]
+        await FleetManager(database, docks, robot_count).run_all()
+    print_results(database)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--robots",
+        type=int,
+        default=3,
+        choices=range(1, MAX_ROBOTS + 1),
+        help="how many robots to simulate (default: 3)",
+    )
+    asyncio.run(main(parser.parse_args().robots))
