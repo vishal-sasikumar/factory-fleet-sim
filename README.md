@@ -6,6 +6,13 @@ Everything here is simulated. There are no real robots or PLCs.
 
 **Status:** all 6 steps are done.
 
+![Three simulated robots deliver 12 orders to two stations, while one driver is
+killed on purpose](docs/demo.gif)
+
+*A simulated run at real speed, drawn from recorded times. The driver of one
+robot is killed while it delivers order 4. The fleet asks the station, learns that
+the parts arrived, and does not send them again.*
+
 ![The dashboard with completed, held and failed orders](docs/dashboard.png)
 
 *The dashboard after the demo with `--bad-station`: one station counts wrong on
@@ -291,6 +298,17 @@ the results of the demo without Docker:
 It is read-only: it opens the database read-only and has no buttons. Operator
 actions stay in the terminal. It has no login, so it only listens on this
 computer.
+
+## Make the moving picture
+
+    pip install -r demo/requirements.txt
+    PYTHONPATH=src python -m demo.record
+    PYTHONPATH=src python -m demo.draw
+
+The first program runs the real fleet and saves every time in
+`demo/recording.json`. The second one only draws it. The simulation has no map,
+so the positions on the floor are drawn, not measured. The driving and transfer
+times are longer than in the benchmark, so that people can follow.
 
 ## Test it
 

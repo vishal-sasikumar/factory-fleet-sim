@@ -1,0 +1,928 @@
+{
+ "simulated": true,
+ "chosen_seconds": {
+  "drive": 1.2,
+  "transfer": 1.0,
+  "operator": 2.0
+ },
+ "robots": [
+  "robot-1",
+  "robot-2",
+  "robot-3"
+ ],
+ "orders": [
+  {
+   "order": 1,
+   "station": "A"
+  },
+  {
+   "order": 2,
+   "station": "B"
+  },
+  {
+   "order": 3,
+   "station": "A"
+  },
+  {
+   "order": 4,
+   "station": "B"
+  },
+  {
+   "order": 5,
+   "station": "B"
+  },
+  {
+   "order": 6,
+   "station": "A"
+  },
+  {
+   "order": 7,
+   "station": "A"
+  },
+  {
+   "order": 8,
+   "station": "B"
+  },
+  {
+   "order": 9,
+   "station": "A"
+  },
+  {
+   "order": 10,
+   "station": "B"
+  },
+  {
+   "order": 11,
+   "station": "A"
+  },
+  {
+   "order": 12,
+   "station": "B"
+  }
+ ],
+ "end": 13.202,
+ "trips": [
+  {
+   "robot": "robot-1",
+   "order": 1,
+   "station": "A",
+   "stages": [
+    [
+     "DRIVING",
+     0.003
+    ],
+    [
+     "WAIT_TURN",
+     1.204
+    ],
+    [
+     "WAIT_READY",
+     1.211
+    ],
+    [
+     "DOCKED",
+     1.218
+    ],
+    [
+     "TRANSFER",
+     1.229
+    ],
+    [
+     "UNDOCKING",
+     2.232
+    ],
+    [
+     "FINISHED",
+     2.242
+    ]
+   ],
+   "end": 2.252,
+   "lost": false
+  },
+  {
+   "robot": "robot-2",
+   "order": 2,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     0.006
+    ],
+    [
+     "WAIT_TURN",
+     1.207
+    ],
+    [
+     "WAIT_READY",
+     1.212
+    ],
+    [
+     "DOCKED",
+     1.224
+    ],
+    [
+     "TRANSFER",
+     1.234
+    ],
+    [
+     "UNDOCKING",
+     2.234
+    ],
+    [
+     "FINISHED",
+     2.245
+    ]
+   ],
+   "end": 2.253,
+   "lost": false
+  },
+  {
+   "robot": "robot-3",
+   "order": 3,
+   "station": "A",
+   "stages": [
+    [
+     "DRIVING",
+     0.008
+    ],
+    [
+     "WAIT_TURN",
+     1.208
+    ],
+    [
+     "WAIT_READY",
+     2.255
+    ],
+    [
+     "DOCKED",
+     2.262
+    ],
+    [
+     "TRANSFER",
+     2.273
+    ],
+    [
+     "UNDOCKING",
+     3.278
+    ],
+    [
+     "FINISHED",
+     3.289
+    ]
+   ],
+   "end": 3.297,
+   "lost": false
+  },
+  {
+   "robot": "robot-1",
+   "order": 4,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     2.259
+    ],
+    [
+     "WAIT_TURN",
+     3.459
+    ],
+    [
+     "WAIT_READY",
+     3.463
+    ],
+    [
+     "DOCKED",
+     3.469
+    ],
+    [
+     "TRANSFER",
+     3.479
+    ]
+   ],
+   "end": 3.982,
+   "lost": true
+  },
+  {
+   "robot": "robot-2",
+   "order": 5,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     2.265
+    ],
+    [
+     "WAIT_TURN",
+     3.465
+    ],
+    [
+     "WAIT_READY",
+     3.984
+    ],
+    [
+     "FAILED",
+     5.908
+    ]
+   ],
+   "end": 5.916,
+   "lost": false
+  },
+  {
+   "robot": "robot-3",
+   "order": 6,
+   "station": "A",
+   "stages": [
+    [
+     "DRIVING",
+     3.303
+    ],
+    [
+     "WAIT_TURN",
+     4.504
+    ],
+    [
+     "WAIT_READY",
+     4.509
+    ],
+    [
+     "DOCKED",
+     4.515
+    ],
+    [
+     "TRANSFER",
+     4.525
+    ],
+    [
+     "UNDOCKING",
+     5.527
+    ],
+    [
+     "FINISHED",
+     5.538
+    ]
+   ],
+   "end": 5.544,
+   "lost": false
+  },
+  {
+   "robot": "robot-3",
+   "order": 7,
+   "station": "A",
+   "stages": [
+    [
+     "DRIVING",
+     5.551
+    ],
+    [
+     "WAIT_TURN",
+     6.752
+    ],
+    [
+     "WAIT_READY",
+     6.755
+    ],
+    [
+     "DOCKED",
+     6.762
+    ],
+    [
+     "TRANSFER",
+     6.773
+    ],
+    [
+     "UNDOCKING",
+     7.776
+    ],
+    [
+     "FINISHED",
+     7.787
+    ]
+   ],
+   "end": 7.796,
+   "lost": false
+  },
+  {
+   "robot": "robot-1",
+   "order": 8,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     5.915
+    ],
+    [
+     "WAIT_TURN",
+     7.116
+    ],
+    [
+     "WAIT_READY",
+     7.12
+    ],
+    [
+     "FAILED",
+     7.121
+    ]
+   ],
+   "end": 7.128,
+   "lost": false
+  },
+  {
+   "robot": "robot-2",
+   "order": 9,
+   "station": "A",
+   "stages": [
+    [
+     "DRIVING",
+     5.92
+    ],
+    [
+     "WAIT_TURN",
+     7.12
+    ],
+    [
+     "WAIT_READY",
+     7.799
+    ],
+    [
+     "DOCKED",
+     7.805
+    ],
+    [
+     "TRANSFER",
+     7.816
+    ],
+    [
+     "UNDOCKING",
+     8.818
+    ],
+    [
+     "FINISHED",
+     8.829
+    ]
+   ],
+   "end": 8.836,
+   "lost": false
+  },
+  {
+   "robot": "robot-1",
+   "order": 10,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     7.136
+    ],
+    [
+     "WAIT_TURN",
+     8.337
+    ],
+    [
+     "WAIT_READY",
+     8.34
+    ],
+    [
+     "DOCKED",
+     8.345
+    ],
+    [
+     "TRANSFER",
+     8.356
+    ],
+    [
+     "UNDOCKING",
+     9.36
+    ],
+    [
+     "FINISHED",
+     9.371
+    ]
+   ],
+   "end": 9.378,
+   "lost": false
+  },
+  {
+   "robot": "robot-3",
+   "order": 11,
+   "station": "A",
+   "stages": [
+    [
+     "DRIVING",
+     7.803
+    ],
+    [
+     "WAIT_TURN",
+     9.005
+    ],
+    [
+     "WAIT_READY",
+     9.01
+    ],
+    [
+     "DOCKED",
+     9.016
+    ],
+    [
+     "TRANSFER",
+     9.027
+    ],
+    [
+     "UNDOCKING",
+     10.032
+    ],
+    [
+     "FINISHED",
+     10.043
+    ]
+   ],
+   "end": 10.051,
+   "lost": false
+  },
+  {
+   "robot": "robot-2",
+   "order": 12,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     8.843
+    ],
+    [
+     "WAIT_TURN",
+     10.043
+    ],
+    [
+     "WAIT_READY",
+     10.047
+    ],
+    [
+     "DOCKED",
+     10.053
+    ],
+    [
+     "TRANSFER",
+     10.064
+    ],
+    [
+     "UNDOCKING",
+     11.068
+    ],
+    [
+     "FINISHED",
+     11.079
+    ]
+   ],
+   "end": 11.088,
+   "lost": false
+  },
+  {
+   "robot": "robot-1",
+   "order": 5,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     9.385
+    ],
+    [
+     "WAIT_TURN",
+     10.585
+    ],
+    [
+     "WAIT_READY",
+     11.091
+    ],
+    [
+     "DOCKED",
+     11.096
+    ],
+    [
+     "TRANSFER",
+     11.107
+    ],
+    [
+     "UNDOCKING",
+     12.109
+    ],
+    [
+     "FINISHED",
+     12.12
+    ]
+   ],
+   "end": 12.127,
+   "lost": false
+  },
+  {
+   "robot": "robot-3",
+   "order": 8,
+   "station": "B",
+   "stages": [
+    [
+     "DRIVING",
+     10.057
+    ],
+    [
+     "WAIT_TURN",
+     11.258
+    ],
+    [
+     "WAIT_READY",
+     12.129
+    ],
+    [
+     "DOCKED",
+     12.135
+    ],
+    [
+     "TRANSFER",
+     12.146
+    ],
+    [
+     "UNDOCKING",
+     13.151
+    ],
+    [
+     "FINISHED",
+     13.162
+    ]
+   ],
+   "end": 13.17,
+   "lost": false
+  }
+ ],
+ "lights": [
+  {
+   "time": 1.221,
+   "station": "A",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 1.231,
+   "station": "B",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 2.234,
+   "station": "A",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 2.234,
+   "station": "A",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 2.244,
+   "station": "B",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 2.244,
+   "station": "B",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 2.266,
+   "station": "A",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 3.281,
+   "station": "A",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 3.281,
+   "station": "A",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 3.479,
+   "station": "B",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 4.525,
+   "station": "A",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 5.537,
+   "station": "A",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 5.537,
+   "station": "A",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 5.899,
+   "station": "B",
+   "light": "blocked",
+   "on": true
+  },
+  {
+   "time": 6.764,
+   "station": "A",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 7.777,
+   "station": "A",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 7.777,
+   "station": "A",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 7.808,
+   "station": "A",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 7.942,
+   "station": "B",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 7.942,
+   "station": "B",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 8.355,
+   "station": "B",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 8.82,
+   "station": "A",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 8.82,
+   "station": "A",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 9.027,
+   "station": "A",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 9.369,
+   "station": "B",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 9.369,
+   "station": "B",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 10.042,
+   "station": "A",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 10.042,
+   "station": "A",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 10.063,
+   "station": "B",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 11.079,
+   "station": "B",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 11.079,
+   "station": "B",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 11.1,
+   "station": "B",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 12.114,
+   "station": "B",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 12.114,
+   "station": "B",
+   "light": "ready",
+   "on": true
+  },
+  {
+   "time": 12.146,
+   "station": "B",
+   "light": "ready",
+   "on": false
+  },
+  {
+   "time": 13.162,
+   "station": "B",
+   "light": "blocked",
+   "on": false
+  },
+  {
+   "time": 13.162,
+   "station": "B",
+   "light": "ready",
+   "on": true
+  }
+ ],
+ "saved": [
+  {
+   "time": 2.257,
+   "order": 1,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 2.263,
+   "order": 2,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 3.302,
+   "order": 3,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 5.549,
+   "order": 6,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 5.913,
+   "order": 4,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 5.918,
+   "order": 5,
+   "status": "NEW"
+  },
+  {
+   "time": 7.133,
+   "order": 8,
+   "status": "NEW"
+  },
+  {
+   "time": 7.801,
+   "order": 7,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 8.841,
+   "order": 9,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 9.383,
+   "order": 10,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 10.056,
+   "order": 11,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 11.093,
+   "order": 12,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 12.132,
+   "order": 5,
+   "status": "COMPLETE"
+  },
+  {
+   "time": 13.174,
+   "order": 8,
+   "status": "COMPLETE"
+  }
+ ],
+ "received": [
+  {
+   "time": 2.223,
+   "station": "A",
+   "order": 1
+  },
+  {
+   "time": 2.234,
+   "station": "B",
+   "order": 2
+  },
+  {
+   "time": 3.27,
+   "station": "A",
+   "order": 3
+  },
+  {
+   "time": 4.484,
+   "station": "B",
+   "order": 4
+  },
+  {
+   "time": 5.526,
+   "station": "A",
+   "order": 6
+  },
+  {
+   "time": 7.766,
+   "station": "A",
+   "order": 7
+  },
+  {
+   "time": 8.809,
+   "station": "A",
+   "order": 9
+  },
+  {
+   "time": 9.359,
+   "station": "B",
+   "order": 10
+  },
+  {
+   "time": 10.032,
+   "station": "A",
+   "order": 11
+  },
+  {
+   "time": 11.068,
+   "station": "B",
+   "order": 12
+  },
+  {
+   "time": 12.103,
+   "station": "B",
+   "order": 5
+  },
+  {
+   "time": 13.15,
+   "station": "B",
+   "order": 8
+  }
+ ],
+ "notes": [
+  {
+   "time": 3.98,
+   "text": "Fault: the driver of robot-1 is killed during order 4"
+  },
+  {
+   "time": 5.913,
+   "text": "The fleet asks the station about order 4: the parts arrived, so they are not sent again"
+  },
+  {
+   "time": 5.937,
+   "text": "Station B is blocked. The operator checks the dock"
+  },
+  {
+   "time": 7.996,
+   "text": "The operator resets station B"
+  }
+ ]
+}
