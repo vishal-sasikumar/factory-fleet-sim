@@ -1,0 +1,169 @@
+"""End-to-end tests: database -> fleet manager -> robots -> stations."""
+
+import asyncio
+import socket
+import sqlite3
+from contextlib import AsyncExitStack
+
+import pytest
+
+from fleet_sim.database import Database
+from fleet_sim.docks import Dock
+from fleet_sim.handoff import TimeLimits
+from fleet_sim.manager import FleetManager
+from fleet_sim.station import Station
+
+# Short limits keep the tests fast.
+LIMITS = TimeLimits(
+    wait_ready=0.3, docked=0.3, transfer=0.4, undocking=0.3, request=0.1
+)
+ALL_STAGES = [
+    "DRIVING", "WAIT_TURN", "WAIT_READY", "DOCKED", "TRANSFER", "UNDOCKING"
+]
+
+
+@pytest.fixture
+def database(tmp_path):
+    return Database(str(tmp_path / "test.db"))
+
+
+def run_fleet(database, stations, robot_count=3, prepare=None):
+    """Run every order in the database. Return the rows by order ID."""
+
+    async def scenario():
+        async with AsyncExitStack() as stack:
+            docks = []
+            for name, station in stations.items():
+                await stack.enter_async_context(station)
+                docks.append(Dock(name, station.port))
+            manager = FleetManager(
+                database,
+                docks,
+                robot_count=robot_count,
+                drive_time=0.02,
+                limits=LIMITS,
+            )
+            if prepare is not None:
+                prepare(manager)
+            async with asyncio.timeout(20):
+                await manager.run_all()
+
+    asyncio.run(scenario())
+    return {row["order_id"]: row for row in database.get_orders()}
+
+
+def fast_station(**settings):
+    return Station(port=0, transfer_time=0.03, **settings)
+
+
+@pytest.mark.parametrize("robot_count", [1, 3, 5])
+def test_every_order_is_delivered(database, robot_count):
+    for order_id in range(1, 11):
+        database.add_order(order_id, order_id * 10, "AB"[order_id % 2])
+    rows = run_fleet(
+        database, {"A": fast_station(), "B": fast_station()}, robot_count
+    )
+    assert len(rows) == 10
+    for row in rows.values():
+        assert (row["status"], row["delivered"]) == ("COMPLETE", "yes")
+        stages = database.get_stages(row["order_id"])
+        assert [stage["stage"] for stage in stages] == ALL_STAGES
+    assert len({row["robot"] for row in rows.values()}) == robot_count
+
+
+def test_one_bad_station_does_not_stop_the_others(database):
+    for order_id in range(1, 7):
+        database.add_order(order_id, 5, "AB"[order_id % 2])
+    rows = run_fleet(
+        database, {"A": fast_station(), "B": fast_station(count_error=-1)}
+    )
+    for row in rows.values():
+        if row["station"] == "A":
+            assert row["status"] == "COMPLETE"
+        else:
+            assert (row["status"], row["delivered"]) == ("FAILED", "unknown")
+            assert row["failure_reason"] == (
+                "TRANSFER: wrong count: expected 5, station reported 4"
+            )
+
+
+def test_station_that_never_finishes(database):
+    database.add_order(1, 5, "A")
+    row = run_fleet(database, {"A": fast_station(never_done=True)})[1]
+    assert (row["status"], row["delivered"]) == ("FAILED", "unknown")
+    assert row["failure_reason"].startswith("TRANSFER: time limit reached")
+
+
+def test_station_that_is_switched_off(database):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    database.add_order(1, 5, "OFF")
+
+    def add_missing_station(manager):
+        manager.docks["OFF"] = Dock("OFF", port)
+
+    row = run_fleet(database, {}, prepare=add_missing_station)[1]
+    assert (row["status"], row["delivered"]) == ("FAILED", "no")
+    assert row["failure_reason"] == "WAIT_READY: could not connect to station"
+
+
+def test_unknown_station_fails_the_order(database):
+    database.add_order(1, 5, "Z")
+    row = run_fleet(database, {"A": fast_station()})[1]
+    assert (row["status"], row["delivered"]) == ("FAILED", "no")
+    assert row["failure_reason"] == "unknown station: Z"
+
+
+def test_database_says_unknown_while_the_robot_is_docked(database):
+    seen = []
+
+    class WatchingStation(Station):
+        async def _transfer(self):
+            seen.append(database.get_orders()[0]["delivered"])
+            return await super()._transfer()
+
+    database.add_order(1, 5, "A")
+    run_fleet(database, {"A": WatchingStation(port=0, transfer_time=0.03)})
+    assert seen == ["unknown"]
+
+
+def test_robot_does_not_dock_if_the_database_save_fails(
+    database, monkeypatch
+):
+    def broken_save(order_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(database, "save_docking", broken_save)
+    database.add_order(1, 5, "A")
+    row = run_fleet(database, {"A": fast_station()})[1]
+    assert (row["status"], row["delivered"]) == ("FAILED", "no")
+    assert "could not save before docking" in row["failure_reason"]
+    stages = [stage["stage"] for stage in database.get_stages(1)]
+    assert "DOCKED" not in stages
+
+
+def test_a_bug_in_one_robot_is_reported_after_the_others_finish(database):
+    for order_id in range(1, 7):
+        database.add_order(order_id, 5, "A")
+
+    async def broken_deliver(*args):
+        raise RuntimeError("simulated bug")
+
+    def break_one_robot(manager):
+        manager.robots[0].deliver = broken_deliver
+
+    with pytest.raises(ExceptionGroup) as caught:
+        run_fleet(
+            database, {"A": fast_station()}, prepare=break_one_robot
+        )
+    assert caught.group_contains(RuntimeError, match="simulated bug")
+    statuses = [row["status"] for row in database.get_orders()]
+    assert statuses.count("COMPLETE") == 5
+    assert statuses.count("ASSIGNED") == 1
+
+
+@pytest.mark.parametrize("robot_count", [0, 6, 2.5, True])
+def test_robot_count_must_be_from_1_to_5(database, robot_count):
+    with pytest.raises(ValueError, match="robot_count"):
+        FleetManager(database, [], robot_count=robot_count)

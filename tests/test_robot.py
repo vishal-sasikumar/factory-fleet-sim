@@ -9,6 +9,7 @@ from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ModbusIOException
 
 from fleet_sim import registers as reg
+from fleet_sim.docks import Dock
 from fleet_sim.handoff import Delivered, Stage, TimeLimits
 from fleet_sim.robot import Robot
 from fleet_sim.station import Station
@@ -38,8 +39,14 @@ class StuckBitStation(Station):
             await super()._set_bit(address, value)
 
 
-def make_robot(port):
-    return Robot("robot-1", port=port, drive_time=0, limits=LIMITS)
+async def nothing_to_save():
+    pass
+
+
+async def deliver_to(port, order_id=1, quantity=5):
+    robot = Robot("robot-1", drive_time=0, limits=LIMITS)
+    dock = Dock("A", port)
+    return await robot.deliver(order_id, quantity, dock, nothing_to_save)
 
 
 def deliver(station_type=Station, transfer_time=0.05, stuck=None, **settings):
@@ -51,7 +58,7 @@ def deliver(station_type=Station, transfer_time=0.05, stuck=None, **settings):
         ) as station:
             station.stuck = stuck
             async with asyncio.timeout(3):
-                handoff = await make_robot(station.port).deliver(1, 5)
+                handoff = await deliver_to(station.port)
             return handoff, await station._is_docked()
 
     return asyncio.run(scenario())
@@ -91,8 +98,10 @@ def docked_writes(monkeypatch):
 def test_robot_delivers_two_orders_in_a_row():
     async def scenario():
         async with Station(port=0, transfer_time=0.05) as station:
-            robot = make_robot(station.port)
-            return [await robot.deliver(1, 5), await robot.deliver(2, 65535)]
+            return [
+                await deliver_to(station.port, 1, 5),
+                await deliver_to(station.port, 2, 65535),
+            ]
 
     for handoff in asyncio.run(scenario()):
         assert handoff.stage is Stage.FINISHED
@@ -164,14 +173,19 @@ def test_robot_does_not_dock_at_an_unready_station(
     async def scenario():
         async with Station(port=0) as station:
             await station._set_bit(address, value)
-            return await make_robot(station.port).deliver(1, 5)
+            return await deliver_to(station.port)
 
     handoff = asyncio.run(scenario())
     assert handoff.failure_reason == (
         "WAIT_READY: time limit reached, waiting for ready on and done off"
     )
     assert handoff.delivered is Delivered.NO
-    assert stages(handoff) == [Stage.DRIVING, Stage.WAIT_READY, Stage.FAILED]
+    assert stages(handoff) == [
+        Stage.DRIVING,
+        Stage.WAIT_TURN,
+        Stage.WAIT_READY,
+        Stage.FAILED,
+    ]
     assert docked_writes.sent == []
 
 
@@ -244,7 +258,7 @@ def test_station_not_running():
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     started = time.monotonic()
-    handoff = asyncio.run(make_robot(port).deliver(1, 5))
+    handoff = asyncio.run(deliver_to(port))
     assert time.monotonic() - started < 1
     assert handoff.failure_reason == (
         "WAIT_READY: could not connect to station"
@@ -255,8 +269,7 @@ def test_station_not_running():
 def test_station_stops_during_transfer():
     async def scenario():
         async with Station(port=0, never_done=True) as station:
-            robot = make_robot(station.port)
-            delivery = asyncio.create_task(robot.deliver(1, 5))
+            delivery = asyncio.create_task(deliver_to(station.port))
             async with asyncio.timeout(2):
                 while await station._get(2, reg.DI_READY):
                     await asyncio.sleep(0.01)

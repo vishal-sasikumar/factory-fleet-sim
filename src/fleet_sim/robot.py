@@ -2,15 +2,19 @@
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ModbusException
 
 from fleet_sim import registers as reg
+from fleet_sim.docks import Dock
 from fleet_sim.handoff import Handoff, Stage, TimeLimits
 
 POLL_TIME = 0.01  # seconds between reads while waiting
+
+SaveDocking = Callable[[], Awaitable[None]]
 
 
 class HandoffError(Exception):
@@ -21,42 +25,71 @@ class Robot:
     def __init__(
         self,
         name: str,
-        host: str = "127.0.0.1",
-        port: int = 5020,
         drive_time: float = 0.5,
         limits: TimeLimits = TimeLimits(),
+        robots_ahead: int = 0,
     ) -> None:
         self.name = name
-        self.host = host
-        self.port = port
         self.drive_time = drive_time
         self.limits = limits
+        # The most robots that could be in front of this one at a station.
+        self.robots_ahead = robots_ahead
 
-    async def deliver(self, order_id: int, quantity: int) -> Handoff:
-        """Deliver one order and return the record of what happened."""
+    async def deliver(
+        self,
+        order_id: int,
+        quantity: int,
+        dock: Dock,
+        save_docking: SaveDocking,
+    ) -> Handoff:
+        """Deliver one order and return the record of what happened.
+
+        save_docking is called just before docking, to save delivered =
+        "unknown". If it fails, the robot does not dock.
+        """
         handoff = Handoff(order_id, quantity)
         await asyncio.sleep(self.drive_time)  # simulated driving
+
+        handoff.move_to(Stage.WAIT_TURN)
+        try:
+            async with asyncio.timeout(self.limits.wait_turn(self.robots_ahead)):
+                await dock.key.acquire()
+        except TimeoutError:
+            handoff.record_failure("time limit reached, waiting for a turn")
+            handoff.finish()
+            return handoff
+
+        try:
+            await self._visit(dock, handoff, save_docking)
+        finally:
+            # Always give the key back, but only after undocking has ended.
+            dock.key.release()
+        return handoff
+
+    async def _visit(self, dock, handoff: Handoff, save_docking) -> None:
         client = AsyncModbusTcpClient(
-            self.host,
-            port=self.port,
+            dock.host,
+            port=dock.port,
             timeout=self.limits.request,
             retries=0,  # we decide ourselves what is safe to resend
             reconnect_delay=0,  # do not reconnect by itself
         )
         try:
-            await self._run_stages(client, handoff)
+            await self._run_stages(client, handoff, save_docking)
         finally:
-            if handoff.stage not in (Stage.FINISHED, Stage.FAILED):
+            if handoff.stage in (
+                Stage.DOCKED, Stage.TRANSFER, Stage.UNDOCKING
+            ):
                 # The program was stopped halfway. Try once to undock.
                 with suppress(ModbusException):
                     await self._write_docked(client, False)
             client.close()
-        return handoff
 
-    async def _run_stages(self, client, handoff: Handoff) -> None:
+    async def _run_stages(self, client, handoff, save_docking) -> None:
         handoff.move_to(Stage.WAIT_READY)
         try:
             await self._prepare(client, handoff)
+            await self._save_before_docking(save_docking)
             handoff.move_to(Stage.DOCKED)
             await self._dock(client, handoff)
             handoff.move_to(Stage.TRANSFER)
@@ -85,6 +118,15 @@ class Robot:
                 device_id=reg.DEVICE_ID,
             )
         )
+
+    async def _save_before_docking(self, save_docking) -> None:
+        try:
+            async with asyncio.timeout(self.limits.save):
+                await save_docking()
+        except Exception as error:  # whatever went wrong, do not dock
+            raise HandoffError(
+                f"could not save before docking: {error!r}"
+            ) from error
 
     async def _dock(self, client, handoff: Handoff) -> None:
         # Send this only once. Never resend the start signal.

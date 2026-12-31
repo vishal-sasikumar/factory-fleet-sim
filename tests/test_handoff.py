@@ -13,7 +13,8 @@ def handoff_at(*stages):
     return handoff
 
 
-TO_DOCKED = (Stage.WAIT_READY, Stage.DOCKED)
+TO_READY = (Stage.WAIT_TURN, Stage.WAIT_READY)
+TO_DOCKED = (*TO_READY, Stage.DOCKED)
 TO_TRANSFER = (*TO_DOCKED, Stage.TRANSFER)
 
 
@@ -24,6 +25,7 @@ def test_good_handoff_visits_every_stage_in_order():
     handoff.finish()
     assert [stage for stage, _ in handoff.history] == [
         Stage.DRIVING,
+        Stage.WAIT_TURN,
         Stage.WAIT_READY,
         Stage.DOCKED,
         Stage.TRANSFER,
@@ -39,8 +41,9 @@ def test_good_handoff_visits_every_stage_in_order():
 @pytest.mark.parametrize(
     "stages, not_allowed",
     [
-        ((), Stage.DOCKED),
-        ((Stage.WAIT_READY,), Stage.TRANSFER),
+        ((), Stage.WAIT_READY),
+        ((Stage.WAIT_TURN,), Stage.DOCKED),
+        (TO_READY, Stage.TRANSFER),
         (TO_DOCKED, Stage.FAILED),
         (TO_TRANSFER, Stage.FAILED),
         (TO_TRANSFER, Stage.FINISHED),
@@ -55,7 +58,7 @@ def test_stages_cannot_be_skipped(stages, not_allowed):
 
 
 def test_delivered_is_no_until_docking_is_attempted():
-    handoff = handoff_at(Stage.WAIT_READY)
+    handoff = handoff_at(*TO_READY)
     assert handoff.delivered is Delivered.NO
     handoff.move_to(Stage.DOCKED)
     assert handoff.delivered is Delivered.UNKNOWN

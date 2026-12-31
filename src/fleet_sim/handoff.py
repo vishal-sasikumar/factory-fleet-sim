@@ -7,6 +7,7 @@ from enum import Enum
 
 class Stage(Enum):
     DRIVING = "DRIVING"
+    WAIT_TURN = "WAIT_TURN"
     WAIT_READY = "WAIT_READY"
     DOCKED = "DOCKED"
     TRANSFER = "TRANSFER"
@@ -18,7 +19,8 @@ class Stage(Enum):
 # For each stage, the stages that may come next. After docking has been
 # attempted, the only way to FAILED is through UNDOCKING.
 ALLOWED_STAGES = {
-    Stage.DRIVING: {Stage.WAIT_READY},
+    Stage.DRIVING: {Stage.WAIT_TURN},
+    Stage.WAIT_TURN: {Stage.WAIT_READY, Stage.FAILED},
     Stage.WAIT_READY: {Stage.DOCKED, Stage.FAILED},
     Stage.DOCKED: {Stage.TRANSFER, Stage.UNDOCKING},
     Stage.TRANSFER: {Stage.UNDOCKING},
@@ -43,6 +45,8 @@ class TimeLimits:
     transfer: float = 5.0
     undocking: float = 1.0
     request: float = 0.3
+    save: float = 3.0  # saving to the database before docking
+    spare: float = 1.0  # extra time added to WAIT_TURN
 
     def __post_init__(self) -> None:
         shortest = min(
@@ -53,6 +57,21 @@ class TimeLimits:
                 "request limit must be above 0 and below the shortest "
                 f"stage limit ({shortest} s), got {self.request} s"
             )
+
+    @property
+    def longest_visit(self) -> float:
+        """The longest one robot can keep a station to itself.
+
+        Each of the 4 stages can run over by up to 2 requests.
+        """
+        stages = (
+            self.wait_ready + self.docked + self.transfer + self.undocking
+        )
+        return stages + 8 * self.request + self.save
+
+    def wait_turn(self, robots_ahead: int) -> float:
+        """Long enough even if every robot ahead is very slow."""
+        return robots_ahead * self.longest_visit + self.spare
 
     def for_stage(self, stage: Stage) -> float:
         return {
