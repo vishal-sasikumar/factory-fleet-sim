@@ -91,9 +91,10 @@ def test_results_are_still_there_after_reopening(database):
     database.add_order(1, quantity=5, station="B")
     order, station = database.take_next_order("robot-2")
     database.save_docking(1)
-    order.delivered = Delivered.YES
-    order.complete()
-    database.save_result(order, [("DRIVING", 0.5), ("WAIT_TURN", 0.0)])
+    order.end_attempt(Delivered.YES, None)
+    database.save_result(
+        order, None, [("DRIVING", 0.5), ("WAIT_TURN", 0.0)]
+    )
 
     reopened = Database(database.path)
     row = reopened.get_orders()[0]
@@ -113,9 +114,12 @@ def test_results_are_still_there_after_reopening(database):
 def test_result_is_saved_completely_or_not_at_all(database):
     database.add_order(1, quantity=5, station="A")
     order, _ = database.take_next_order("robot-1")
-    order.fail("test failure")
+    order.end_attempt(Delivered.UNKNOWN, "test failure")
     with pytest.raises(sqlite3.IntegrityError):
-        database.save_result(order, [("DRIVING", 0.5), ("DANCING", 1.0)])
+        database.save_result(
+            order, "test failure", [("DRIVING", 0.5), ("DANCING", 1.0)]
+        )
+    assert database.get_attempts(1) == []
     assert database.get_orders()[0]["status"] == "ASSIGNED"
     assert database.get_stages(1) == []
 
@@ -147,6 +151,11 @@ def test_database_rejects_a_repeated_order_id(database):
         "status = 'COMPLETE', robot = 'r', finished_at = 't'",  # delivered no
         "status = 'FAILED', robot = 'r', finished_at = 't'",  # no reason
         "failure_reason = 'x'",  # has a reason, but did not fail
+        "attempts_left = 0",  # still NEW
+        "status = 'HELD', robot = 'r', failure_reason = 'x'",
+        "status = 'HELD', robot = 'r', delivered = 'unknown'",
+        "status = 'FAILED', robot = 'r', finished_at = 't',"
+        " failure_reason = 'x', delivered = 'unknown'",
         "status = 'COMPLETE', robot = 'r', delivered = 'yes'",  # no time
         "finished_at = 't'",  # has a time, but did not finish
     ],
@@ -161,9 +170,10 @@ def test_stage_for_a_missing_order_is_refused(database):
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
         with database._transaction() as connection:
             connection.execute(
-                "INSERT INTO stage_log (order_id, position, stage, seconds)"
-                " VALUES (?, ?, ?, ?)",
-                (999, 1, "DRIVING", 0.5),
+                "INSERT INTO stage_log"
+                " (order_id, attempt_no, position, stage, seconds)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (999, 1, 1, "DRIVING", 0.5),
             )
 
 
@@ -199,3 +209,94 @@ def test_busy_database_gives_up_after_the_timeout(database):
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             impatient.add_order(1, quantity=5, station="A")
     impatient.add_order(1, quantity=5, station="A")
+
+
+def fail_attempt(database, robot, delivered, problem):
+    """Take the next order and end the attempt with a problem."""
+    order, _ = database.take_next_order(robot)
+    database.save_docking(order.order_id)
+    order.end_attempt(delivered, problem)
+    database.save_result(order, problem, [("DRIVING", 0.1)])
+    return order.order_id
+
+
+def test_retried_order_goes_to_the_back_of_the_queue(database):
+    for order_id in (1, 2):
+        database.add_order(order_id, quantity=5, station="A")
+    taken = [
+        fail_attempt(database, f"robot-{n}", Delivered.NO, f"problem {n}")
+        for n in range(1, 7)
+    ]
+    assert taken == [1, 2, 1, 2, 1, 2]
+    assert database.take_next_order("robot-1") is None
+    first = {row["order_id"]: row for row in database.get_orders()}[1]
+    assert (first["status"], first["delivered"]) == ("FAILED", "no")
+    assert first["failure_reason"] == "problem 5"
+    assert first["attempts_left"] == 0
+    attempts = database.get_attempts(1)
+    assert [
+        (attempt["attempt_no"], attempt["robot"], attempt["problem"])
+        for attempt in attempts
+    ] == [
+        (1, "robot-1", "problem 1"),
+        (2, "robot-3", "problem 3"),
+        (3, "robot-5", "problem 5"),
+    ]
+
+
+def test_order_waiting_for_a_retry_looks_new(database):
+    database.add_order(1, quantity=5, station="A")
+    fail_attempt(database, "robot-1", Delivered.NO, "a problem")
+    row = database.get_orders()[0]
+    assert (row["status"], row["delivered"]) == ("NEW", "no")
+    assert row["attempts_left"] == 2
+    assert row["robot"] is row["assigned_at"] is row["finished_at"] is None
+
+
+def test_held_order_is_never_given_to_a_robot(database):
+    database.add_order(1, quantity=5, station="A")
+    fail_attempt(database, "robot-1", Delivered.UNKNOWN, "a problem")
+    row = database.get_orders()[0]
+    assert (row["status"], row["delivered"]) == ("HELD", "unknown")
+    assert row["finished_at"] is None
+    assert database.take_next_order("robot-1") is None
+
+
+@pytest.mark.parametrize(
+    "answer, status, delivered, action",
+    [
+        (True, "COMPLETE", "yes", "DELIVERED"),
+        (False, "NEW", "no", "NOT_DELIVERED"),
+    ],
+)
+def test_operator_answers_a_held_order(
+    database, answer, status, delivered, action
+):
+    database.add_order(1, quantity=5, station="A")
+    fail_attempt(database, "robot-1", Delivered.UNKNOWN, "a problem")
+    database.answer_held(1, delivered=answer)
+    row = database.get_orders()[0]
+    assert (row["status"], row["delivered"]) == (status, delivered)
+    assert row["failure_reason"] is None
+    (saved,) = database.get_operator_actions()
+    assert (saved["action"], saved["order_id"]) == (action, 1)
+    assert saved["station"] == "A"
+    if not answer:
+        order, _ = database.take_next_order("robot-2")
+        assert order.attempts_left == 3
+
+
+def test_operator_can_only_answer_a_held_order(database):
+    database.add_order(1, quantity=5, station="A")
+    with pytest.raises(ValueError, match="not HELD"):
+        database.answer_held(1, delivered=True)
+    with pytest.raises(ValueError, match="not HELD"):
+        database.answer_held(999, delivered=False)
+    assert database.get_operator_actions() == []
+
+
+def test_station_reset_is_saved(database):
+    database.save_station_reset("B")
+    (saved,) = database.get_operator_actions()
+    assert (saved["action"], saved["station"]) == ("RESET_STATION", "B")
+    assert saved["order_id"] is None

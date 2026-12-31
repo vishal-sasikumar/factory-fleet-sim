@@ -4,7 +4,7 @@ import asyncio
 
 from fleet_sim.database import Database
 from fleet_sim.docks import Dock
-from fleet_sim.handoff import Handoff, Stage, TimeLimits
+from fleet_sim.handoff import Delivered, Handoff, TimeLimits
 from fleet_sim.orders import Order
 from fleet_sim.robot import Robot
 
@@ -66,8 +66,11 @@ class FleetManager:
     async def _run_order(self, robot: Robot, order: Order, station: str):
         dock = self.docks.get(station)
         if dock is None:
-            order.fail(f"unknown station: {station}")
-            await asyncio.to_thread(self.database.save_result, order, [])
+            problem = f"unknown station: {station}"
+            order.end_attempt(Delivered.NO, problem, can_retry=False)
+            await asyncio.to_thread(
+                self.database.save_result, order, problem, []
+            )
             return
 
         async def save_docking() -> None:
@@ -76,13 +79,12 @@ class FleetManager:
         handoff = await robot.deliver(
             order.order_id, order.quantity, dock, save_docking
         )
-        order.delivered = handoff.delivered
-        if handoff.stage is Stage.FINISHED:
-            order.complete()
-        else:
-            order.fail(handoff.failure_reason)
+        order.end_attempt(handoff.delivered, handoff.failure_reason)
         await asyncio.to_thread(
-            self.database.save_result, order, stage_durations(handoff)
+            self.database.save_result,
+            order,
+            handoff.failure_reason,
+            stage_durations(handoff),
         )
 
 

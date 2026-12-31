@@ -1,9 +1,10 @@
 """End-to-end tests: database -> fleet manager -> robots -> stations."""
 
 import asyncio
+import random
 import socket
 import sqlite3
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 
 import pytest
 
@@ -27,7 +28,9 @@ def database(tmp_path):
     return Database(str(tmp_path / "test.db"))
 
 
-def run_fleet(database, stations, robot_count=3, prepare=None):
+def run_fleet(
+    database, stations, robot_count=3, prepare=None, trouble=None
+):
     """Run every order in the database. Return the rows by order ID."""
 
     async def scenario():
@@ -45,8 +48,15 @@ def run_fleet(database, stations, robot_count=3, prepare=None):
             )
             if prepare is not None:
                 prepare(manager)
+            if trouble is not None:
+                troublemaker = asyncio.create_task(trouble())
             async with asyncio.timeout(20):
                 await manager.run_all()
+            if trouble is not None:
+                troublemaker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await troublemaker
+        await asyncio.sleep(0.05)  # let closed connections finish
 
     asyncio.run(scenario())
     return {row["order_id"]: row for row in database.get_orders()}
@@ -81,7 +91,8 @@ def test_one_bad_station_does_not_stop_the_others(database):
         if row["station"] == "A":
             assert row["status"] == "COMPLETE"
         else:
-            assert (row["status"], row["delivered"]) == ("FAILED", "unknown")
+            assert (row["status"], row["delivered"]) == ("HELD", "unknown")
+            assert len(database.get_attempts(row["order_id"])) == 1
             assert row["failure_reason"] == (
                 "TRANSFER: wrong count: expected 5, station reported 4"
             )
@@ -93,6 +104,7 @@ def test_station_that_never_finishes(database):
     # "Unknown" is settled as "no", because the station remembers.
     assert (row["status"], row["delivered"]) == ("FAILED", "no")
     assert row["failure_reason"].startswith("TRANSFER: time limit reached")
+    assert len(database.get_attempts(1)) == 3
 
 
 def test_station_that_is_switched_off(database):
@@ -114,6 +126,7 @@ def test_unknown_station_fails_the_order(database):
     row = run_fleet(database, {"A": fast_station()})[1]
     assert (row["status"], row["delivered"]) == ("FAILED", "no")
     assert row["failure_reason"] == "unknown station: Z"
+    assert len(database.get_attempts(1)) == 1  # a retry cannot help
 
 
 def test_database_says_unknown_while_the_robot_is_docked(database):
@@ -168,3 +181,109 @@ def test_a_bug_in_one_robot_is_reported_after_the_others_finish(database):
 def test_robot_count_must_be_from_1_to_5(database, robot_count):
     with pytest.raises(ValueError, match="robot_count"):
         FleetManager(database, [], robot_count=robot_count)
+
+
+def test_order_is_delivered_after_a_dropped_connection(database):
+    """The first try loses its connection. The second try works."""
+
+    class DropsOnce(Station):
+        dropped = False
+
+        async def _transfer(self):
+            if not self.dropped:
+                self.dropped = True
+                drop_connections(self)
+            return await super()._transfer()
+
+    database.add_order(1, 5, "A")
+    row = run_fleet(database, {"A": DropsOnce(port=0, transfer_time=0.03)})[1]
+    assert (row["status"], row["delivered"]) == ("COMPLETE", "yes")
+    first, second = database.get_attempts(1)
+    assert first["delivered"] == "no" and first["problem"] is not None
+    assert second["delivered"] == "yes" and second["problem"] is None
+
+
+def drop_connections(station):
+    """Cut every open connection, like a pulled network cable."""
+    for connection in list(station._server.active_connections.values()):
+        connection.close()
+
+
+def test_station_that_restarts_after_delivery_holds_the_order(database):
+    """The parts arrived, but the station forgot. We must not guess."""
+    really_delivered = []
+
+    class ForgetfulStation(Station):
+        async def _report_done(self):
+            really_delivered.append(await self._get(3, 0))
+            self.restarting = asyncio.create_task(self.restart())
+            await asyncio.sleep(60)  # stopped by the restart
+
+        async def restart(self):
+            await self.stop()
+            await self.start()  # same port, empty memory
+
+    database.add_order(1, 5, "A")
+    station = ForgetfulStation(port=0, transfer_time=0.03)
+    row = run_fleet(database, {"A": station})[1]
+    assert (row["status"], row["delivered"]) == ("HELD", "unknown")
+    assert really_delivered == [1]
+
+
+class ChaosStation(Station):
+    """Keeps a list of parts that really arrived, even after a restart.
+
+    The robots cannot see this list. Only the test uses it.
+    """
+
+    def __init__(self, seed):
+        super().__init__(port=0, transfer_time=0.03)
+        self.really_delivered = []
+        self.random = random.Random(seed)
+
+    async def _report_done(self):
+        order_id = await self._get(3, 0)
+        self.really_delivered.append(order_id)
+        await super()._report_done()
+
+    async def cause_trouble(self):
+        while True:
+            await asyncio.sleep(self.random.uniform(0.02, 0.2))
+            if self.random.random() < 0.7:
+                drop_connections(self)
+            else:
+                await self.stop()
+                await self.start()  # same port, empty memory
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_chaos_never_delivers_an_order_twice(database, seed):
+    """Cut connections and restart stations at random moments."""
+    count = 20
+    for order_id in range(1, count + 1):
+        database.add_order(order_id, 5, "AB"[order_id % 2])
+    stations = {"A": ChaosStation(seed), "B": ChaosStation(seed + 100)}
+
+    async def trouble():
+        await asyncio.gather(
+            *(station.cause_trouble() for station in stations.values())
+        )
+
+    rows = run_fleet(database, stations, trouble=trouble)
+
+    arrived = sum((s.really_delivered for s in stations.values()), [])
+    assert len(arrived) == len(set(arrived)), "delivered twice!"
+    for order_id, row in rows.items():
+        assert row["status"] in ("COMPLETE", "HELD", "FAILED")
+        if row["status"] == "COMPLETE":
+            assert order_id in arrived
+        if row["status"] == "FAILED":
+            assert order_id not in arrived
+    # Check that the trouble really happened.
+    problems = [
+        attempt["problem"]
+        for order_id in rows
+        for attempt in database.get_attempts(order_id)
+        if attempt["problem"]
+    ]
+    assert problems

@@ -9,10 +9,13 @@ from fleet_sim.handoff import Delivered
 MIN_VALUE = 1
 MAX_VALUE = 65535
 
+MAX_ATTEMPTS = 3
+
 
 class OrderStatus(Enum):
     NEW = "NEW"
     ASSIGNED = "ASSIGNED"
+    HELD = "HELD"  # nobody is sure what happened, so a person must check
     COMPLETE = "COMPLETE"
     FAILED = "FAILED"
 
@@ -20,7 +23,13 @@ class OrderStatus(Enum):
 # For each status, the statuses an order may move to next.
 ALLOWED_MOVES = {
     OrderStatus.NEW: {OrderStatus.ASSIGNED},
-    OrderStatus.ASSIGNED: {OrderStatus.COMPLETE, OrderStatus.FAILED},
+    OrderStatus.ASSIGNED: {
+        OrderStatus.NEW,  # try again
+        OrderStatus.HELD,
+        OrderStatus.COMPLETE,
+        OrderStatus.FAILED,
+    },
+    OrderStatus.HELD: {OrderStatus.NEW, OrderStatus.COMPLETE},
     OrderStatus.COMPLETE: set(),
     OrderStatus.FAILED: set(),
 }
@@ -43,6 +52,7 @@ class Order:
     status: OrderStatus = OrderStatus.NEW
     failure_reason: str | None = None
     delivered: Delivered = Delivered.NO
+    attempts_left: int = MAX_ATTEMPTS
 
     def __post_init__(self) -> None:
         check_range("order_id", self.order_id)
@@ -51,12 +61,27 @@ class Order:
     def assign(self) -> None:
         self._move_to(OrderStatus.ASSIGNED)
 
-    def complete(self) -> None:
-        self._move_to(OrderStatus.COMPLETE)
+    def end_attempt(
+        self, delivered: Delivered, reason: str | None, can_retry: bool = True
+    ) -> None:
+        """Decide what happens to the order after one delivery attempt.
 
-    def fail(self, reason: str) -> None:
-        self._move_to(OrderStatus.FAILED)
-        self.failure_reason = reason
+        yes:     it is COMPLETE, even if undocking had a problem.
+        unknown: it is HELD. Never retry, the parts may be there already.
+        no:      try again, until there are no attempts left.
+        """
+        if delivered is Delivered.YES:
+            self._move_to(OrderStatus.COMPLETE)
+        elif delivered is Delivered.UNKNOWN:
+            self._move_to(OrderStatus.HELD)
+        elif can_retry and self.attempts_left > 1:
+            self._move_to(OrderStatus.NEW)
+        else:
+            self._move_to(OrderStatus.FAILED)
+        self.delivered = delivered
+        self.attempts_left -= 1
+        needs_reason = self.status in (OrderStatus.HELD, OrderStatus.FAILED)
+        self.failure_reason = reason if needs_reason else None
 
     def _move_to(self, new_status: OrderStatus) -> None:
         if new_status not in ALLOWED_MOVES[self.status]:

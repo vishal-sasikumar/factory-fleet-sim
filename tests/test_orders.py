@@ -2,7 +2,8 @@
 
 import pytest
 
-from fleet_sim.orders import Order, OrderStatus
+from fleet_sim.handoff import Delivered
+from fleet_sim.orders import MAX_ATTEMPTS, Order, OrderStatus
 
 
 @pytest.mark.parametrize("value", [1, 65535])
@@ -29,34 +30,57 @@ def test_quantity_must_be_a_whole_number(value):
         Order(order_id=1, quantity=value)
 
 
-def test_order_can_be_assigned_then_completed():
+def assigned_order():
     order = Order(order_id=1, quantity=5)
     order.assign()
-    assert order.status is OrderStatus.ASSIGNED
-    order.complete()
+    return order
+
+
+@pytest.mark.parametrize("reason", [None, "UNDOCKING: a problem"])
+def test_delivered_order_is_complete_even_if_undocking_failed(reason):
+    order = assigned_order()
+    order.end_attempt(Delivered.YES, reason)
     assert order.status is OrderStatus.COMPLETE
+    assert order.failure_reason is None
 
 
-def test_failed_order_keeps_its_reason():
+def test_unknown_order_is_held_and_never_retried():
+    order = assigned_order()
+    order.end_attempt(Delivered.UNKNOWN, "TRANSFER: a problem")
+    assert order.attempts_left > 0
+    assert order.status is OrderStatus.HELD
+    assert order.failure_reason == "TRANSFER: a problem"
+
+
+def test_undelivered_order_is_retried_until_no_attempts_are_left():
     order = Order(order_id=1, quantity=5)
-    order.assign()
-    order.fail("wrong count")
+    statuses = []
+    for _ in range(MAX_ATTEMPTS):
+        order.assign()
+        order.end_attempt(Delivered.NO, "WAIT_READY: a problem")
+        statuses.append(order.status)
+    assert statuses == [
+        OrderStatus.NEW, OrderStatus.NEW, OrderStatus.FAILED
+    ]
+    assert order.failure_reason == "WAIT_READY: a problem"
+
+
+def test_order_that_cannot_be_retried_fails_at_once():
+    order = assigned_order()
+    order.end_attempt(Delivered.NO, "unknown station", can_retry=False)
     assert order.status is OrderStatus.FAILED
-    assert order.failure_reason == "wrong count"
 
 
-def test_new_order_cannot_skip_to_complete():
+@pytest.mark.parametrize("delivered", list(Delivered))
+def test_attempt_cannot_end_before_it_starts(delivered):
     order = Order(order_id=1, quantity=5)
-    with pytest.raises(ValueError, match="NEW to COMPLETE"):
-        order.complete()
+    with pytest.raises(ValueError, match="cannot go from NEW"):
+        order.end_attempt(delivered, "a problem")
     assert order.status is OrderStatus.NEW
 
 
-def test_completed_order_cannot_fail_later():
-    order = Order(order_id=1, quantity=5)
-    order.assign()
-    order.complete()
-    with pytest.raises(ValueError, match="COMPLETE to FAILED"):
-        order.fail("too late")
-    assert order.status is OrderStatus.COMPLETE
-    assert order.failure_reason is None
+def test_finished_order_cannot_start_again():
+    order = assigned_order()
+    order.end_attempt(Delivered.YES, None)
+    with pytest.raises(ValueError, match="COMPLETE to ASSIGNED"):
+        order.assign()
