@@ -1,0 +1,64 @@
+# Two simulated stations and one fleet.
+#
+#   docker compose up --build --detach
+#   docker compose down
+
+name: factory-fleet-sim
+
+x-station: &station
+  build: .
+  image: factory-fleet-sim
+  init: true
+  networks: [factory]
+  restart: on-failure
+  # Longer than the station waits for a docked robot.
+  stop_grace_period: 20s
+  healthcheck:
+    test: >
+      python -c "import socket;
+      socket.create_connection(('127.0.0.1', 5020), 1).close()"
+    interval: 2s
+    timeout: 5s
+    retries: 10
+
+services:
+  station-a:
+    <<: *station
+    # 0.0.0.0 lets the fleet container connect. No port is published, so
+    # nothing outside Docker can reach a station.
+    command: python -m fleet_sim.station_server --name A --host 0.0.0.0
+
+  station-b:
+    <<: *station
+    command: python -m fleet_sim.station_server --name B --host 0.0.0.0
+
+  fleet:
+    build: .
+    image: factory-fleet-sim
+    # A fixed name means there can never be a second fleet container. The
+    # station keys only work inside one program.
+    container_name: ${FLEET_NAME:-factory-fleet}
+    init: true
+    command: >
+      python -m fleet_sim.fleet_server
+      --db /data/fleet.db
+      --station A=station-a:5020
+      --station B=station-b:5020
+      --robots 3
+      --driver cpp
+    networks: [factory]
+    volumes: [fleet-data:/data]
+    restart: on-failure
+    # The stations start first and stop last.
+    depends_on:
+      station-a: {condition: service_healthy}
+      station-b: {condition: service_healthy}
+    # Enough time for every robot to finish its order and undock.
+    stop_grace_period: 90s
+
+networks:
+  factory:
+    internal: true  # no way in or out
+
+volumes:
+  fleet-data:

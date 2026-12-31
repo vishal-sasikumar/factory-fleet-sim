@@ -29,14 +29,17 @@ target_include_directories(driver_lib PUBLIC src)
 add_executable(station_driver src/main.cpp)
 target_link_libraries(station_driver driver_lib)
 
-enable_testing()
-find_package(GTest REQUIRED)
-find_package(Threads REQUIRED)
-include(GoogleTest)
-add_executable(driver_tests
-  tests/test_connection.cpp
-  tests/test_modbus.cpp
-)
-target_link_libraries(driver_tests
-  driver_lib GTest::gtest_main Threads::Threads)
-gtest_discover_tests(driver_tests)
+option(BUILD_TESTS "Build the tests (needs GoogleTest)" ON)
+if(BUILD_TESTS)
+  enable_testing()
+  find_package(GTest REQUIRED)
+  find_package(Threads REQUIRED)
+  include(GoogleTest)
+  add_executable(driver_tests
+    tests/test_connection.cpp
+    tests/test_modbus.cpp
+  )
+  target_link_libraries(driver_tests
+    driver_lib GTest::gtest_main Threads::Threads)
+  gtest_discover_tests(driver_tests)
+endif()

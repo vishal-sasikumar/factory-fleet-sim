@@ -4,7 +4,8 @@ Simulated robots deliver parts to simulated PLC stations over Modbus TCP. The
 orders and results live in a SQL database that acts as a small mock MES.
 Everything here is simulated. There are no real robots or PLCs.
 
-**Status:** steps 1 to 4 of 6 are done, and the C++ driver from step 5.
+**Status:** steps 1 to 4 of 6 are done. Step 5 has the C++ driver, CI and Docker so
+far.
 
 ## How it works
 
@@ -147,9 +148,31 @@ Needs Linux or WSL2 and Python 3.11 or newer.
 One demo order goes to a station that does not exist, on purpose. The results
 are saved in `demo.db`, which is made new on every run.
 
+## Run it with Docker
+
+This starts two stations and a fleet that waits for orders:
+
+    docker compose up --build --detach
+    docker compose exec fleet python -m fleet_sim.operator_cli \
+        --db /data/fleet.db add-order 1 5 A
+    docker compose logs fleet
+    docker compose down
+
+- `down` takes no new orders. Every robot finishes and undocks first.
+- The database is in a named volume, so the orders are still there after a
+  restart. `docker compose down --volumes` deletes them.
+- The stations cannot be reached from outside Docker.
+- There is only one fleet container, because the station keys only work inside
+  one program.
+
+`docker/smoke_test.sh` starts everything, stops it while the robots work, and
+checks that no order is cut off or lost.
+
 ## Test it
 
     python -m pytest
+
+GitHub runs all the Python, C++ and Docker tests on every push.
 
 If ROS 2 is loaded in your terminal, run `unset PYTHONPATH` first.
 

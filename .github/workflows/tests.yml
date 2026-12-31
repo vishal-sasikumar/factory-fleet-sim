@@ -43,3 +43,11 @@ jobs:
         run: |
           test -x cpp/build/station_driver
           python -m pytest -v
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start, stop and restart the containers
+        run: docker/smoke_test.sh
