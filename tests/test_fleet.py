@@ -190,6 +190,8 @@ def test_order_is_delivered_after_a_dropped_connection(database):
         dropped = False
 
         async def _transfer(self):
+            # The first transfer must not finish, or the parts arrive.
+            self.never_done = not self.dropped
             if not self.dropped:
                 self.dropped = True
                 drop_connections(self)

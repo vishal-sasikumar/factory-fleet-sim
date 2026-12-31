@@ -153,12 +153,17 @@ class Station:
         A real robot could still be standing at the dock, so the station
         must not decide alone that it is safe to continue.
         """
+        # Forget any reset from before the fault.
         self._reset_button.clear()
+        await self._clear_coil(reg.COIL_RESET)
         await self._set_bit(reg.DI_FAULT, True)
-        await self._reset_button.wait()
-        await self._server.async_setValues(
-            reg.DEVICE_ID, COILS, reg.COIL_DOCKED, [False]
-        )
+        while not (
+            self._reset_button.is_set()
+            or await self._get(COILS, reg.COIL_RESET)
+        ):
+            await asyncio.sleep(SCAN_TIME)
+        await self._clear_coil(reg.COIL_DOCKED)
+        await self._clear_coil(reg.COIL_RESET)
 
     async def _wait_for_docked(self) -> None:
         while not await self._is_docked():
@@ -189,6 +194,11 @@ class Station:
             reg.DEVICE_ID, table, address, 1
         )
         return values[0]
+
+    async def _clear_coil(self, address: int) -> None:
+        await self._server.async_setValues(
+            reg.DEVICE_ID, COILS, address, [False]
+        )
 
     async def _set_bit(self, address: int, value: bool) -> None:
         await self._server.async_setValues(

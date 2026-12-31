@@ -57,6 +57,27 @@ calculated from the others and grows with the number of robots.
 - A simulated transfer happens completely or not at all. A real station
   could stop with only some of the parts moved.
 
+## Retries and held orders
+
+| Delivered | What happens to the order |
+|---|---|
+| `yes` | COMPLETE, even if undocking had a problem afterwards |
+| `no` | Tried again, at most 3 attempts, then FAILED |
+| `unknown` | HELD until an operator checks. It is never retried. |
+
+A chaos test cuts connections and restarts stations at random moments. It
+checks that no simulated order is ever delivered twice.
+
+## Operator commands
+
+    PYTHONPATH=src python -m fleet_sim.operator_cli held
+    PYTHONPATH=src python -m fleet_sim.operator_cli delivered 103
+    PYTHONPATH=src python -m fleet_sim.operator_cli not-delivered 106
+    PYTHONPATH=src python -m fleet_sim.operator_cli reset-station B --port 5020
+
+To get some held orders to practise on, run the demo with `--bad-station`.
+Every operator action is saved in the database.
+
 ## Known limitations
 
 - The station key only works while all the robots run in one program.
@@ -64,10 +85,10 @@ calculated from the others and grows with the number of robots.
   this.
 - Robots can wait at a busy station while another station is free. Step 6
   will measure this.
-- If the robot cannot reconnect in time, the station stays blocked, and
-  there is no operator command to reset it yet. Step 4 will add this.
-- Failed orders are not retried, and orders that were running when the
-  program stopped are not recovered. Step 4 will add this.
+- Orders that were running when the program stopped are not recovered. Step 4
+  will add this.
+- An order that goes back in the queue after the robots have finished waits
+  until the fleet runs again.
 
 ## Run it
 

@@ -40,7 +40,7 @@ def print_results(database: Database) -> None:
             print(f"       reason: {row['failure_reason']}")
 
 
-async def main(robot_count: int) -> None:
+async def main(robot_count: int, bad_station: bool) -> None:
     DEMO_FILE.unlink(missing_ok=True)
     database = Database(str(DEMO_FILE))
     for order_id, quantity, station in DEMO_ORDERS:
@@ -48,7 +48,9 @@ async def main(robot_count: int) -> None:
 
     print(f"[simulated] {robot_count} robot(s), 2 stations, "
           f"{len(DEMO_ORDERS)} orders")
-    async with Station(port=0) as a, Station(port=0) as b:
+    count_error = -1 if bad_station else 0
+    station_b = Station(port=0, count_error=count_error)
+    async with Station(port=0) as a, station_b as b:
         docks = [Dock("A", a.port), Dock("B", b.port)]
         await FleetManager(database, docks, robot_count).run_all()
     print_results(database)
@@ -63,4 +65,10 @@ if __name__ == "__main__":
         choices=range(1, MAX_ROBOTS + 1),
         help="how many robots to simulate (default: 3)",
     )
-    asyncio.run(main(parser.parse_args().robots))
+    parser.add_argument(
+        "--bad-station",
+        action="store_true",
+        help="make station B count one part too few",
+    )
+    options = parser.parse_args()
+    asyncio.run(main(options.robots, options.bad_station))

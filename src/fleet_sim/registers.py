@@ -4,6 +4,7 @@ DEVICE_ID = 1
 
 # Coils: the robot writes, the station reads.
 COIL_DOCKED = 0
+COIL_RESET = 1  # only the operator writes this one
 
 # Discrete inputs: the station sets, the robot can only read.
 DI_READY = 0
