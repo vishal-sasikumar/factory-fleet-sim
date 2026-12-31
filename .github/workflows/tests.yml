@@ -1,0 +1,45 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# This job only needs to read the code.
+permissions:
+  contents: read
+
+# A newer push stops the old run, so no computing time is wasted.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install GoogleTest
+        run: sudo apt-get update && sudo apt-get install -y libgtest-dev
+
+      - name: Build the C++ driver, with warnings as errors and sanitizers
+        run: |
+          cmake -S cpp -B cpp/build -DSANITIZE=ON
+          cmake --build cpp/build
+
+      - name: Run the C++ tests
+        run: ctest --test-dir cpp/build --output-on-failure
+
+      - name: Install the Python packages
+        run: pip install -r requirements.txt
+
+      - name: Run the Python tests with both drivers
+        run: |
+          test -x cpp/build/station_driver
+          python -m pytest -v
