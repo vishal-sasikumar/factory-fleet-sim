@@ -23,7 +23,7 @@ Each delivery goes through these stages:
 
 | Stage | The robot waits for | Limit |
 |---|---|---|
-| WAIT_TURN | the station's key | 35.8 s with 3 robots |
+| WAIT_TURN | the station's key | 40.6 s with 3 robots |
 | WAIT_READY | "ready" on and "done" off | 5 s |
 | DOCKED | "ready" off, so the station has started | 1 s |
 | TRANSFER | "done" on, then it checks the count and order ID | 5 s |
@@ -44,6 +44,19 @@ calculated from the others and grows with the number of robots.
   `unknown` is saved in the database just before "docked" is sent. If that
   save fails, the robot does not dock.
 
+## When the connection drops
+
+- The robot reconnects while UNDOCKING and clears "docked".
+- The station remembers its last completed order. If the robot never
+  saw the results, it uses this memory to turn `unknown` into `yes` or
+  `no`. If the station restarted, it has forgotten, so the answer stays
+  `unknown`.
+- A docked robot sends a heartbeat every 0.2 s. If it stops for 2 s, the
+  station stops the transfer and stays blocked until an operator resets
+  it. A real robot could still be standing at the dock.
+- A simulated transfer happens completely or not at all. A real station
+  could stop with only some of the parts moved.
+
 ## Known limitations
 
 - The station key only works while all the robots run in one program.
@@ -51,8 +64,8 @@ calculated from the others and grows with the number of robots.
   this.
 - Robots can wait at a busy station while another station is free. Step 6
   will measure this.
-- If the connection drops while a robot is docked, "docked" stays on and the
-  station stays blocked. Step 4 will fix this.
+- If the robot cannot reconnect in time, the station stays blocked, and
+  there is no operator command to reset it yet. Step 4 will add this.
 - Failed orders are not retried, and orders that were running when the
   program stopped are not recovered. Step 4 will add this.
 

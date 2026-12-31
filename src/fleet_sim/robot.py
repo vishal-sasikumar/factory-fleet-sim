@@ -1,6 +1,7 @@
 """A simulated robot: drives to a station and hands parts over."""
 
 import asyncio
+import random
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -10,9 +11,10 @@ from pymodbus.exceptions import ModbusException
 
 from fleet_sim import registers as reg
 from fleet_sim.docks import Dock
-from fleet_sim.handoff import Handoff, Stage, TimeLimits
+from fleet_sim.handoff import Handoff, Stage, StationMemory, TimeLimits
 
 POLL_TIME = 0.01  # seconds between reads while waiting
+HEARTBEAT_TIME = 0.2  # seconds between signs of life
 
 SaveDocking = Callable[[], Awaitable[None]]
 
@@ -34,6 +36,8 @@ class Robot:
         self.limits = limits
         # The most robots that could be in front of this one at a station.
         self.robots_ahead = robots_ahead
+        self._beat = random.randrange(65536)
+        self._last_beat_time = 0.0
 
     async def deliver(
         self,
@@ -110,6 +114,7 @@ class Robot:
         if not await client.connect():
             raise HandoffError("could not connect to station")
         await self._wait_for(client, handoff, ready=True, done=False)
+        handoff.memory_before = await self._read_memory(client)
         # Write the order first. "Docked" is only set in the next stage.
         _check(
             await client.write_registers(
@@ -131,6 +136,7 @@ class Robot:
     async def _dock(self, client, handoff: Handoff) -> None:
         # Send this only once. Never resend the start signal.
         _check(await self._write_docked(client, True))
+        await self._send_heartbeat(client)
         await self._wait_for(client, handoff, ready=False)
 
     async def _transfer(self, client, handoff: Handoff) -> None:
@@ -145,8 +151,11 @@ class Robot:
 
     async def _undock(self, client, handoff: Handoff) -> None:
         # Clearing "docked" twice is safe, so resend until it works.
+        # If the connection dropped, open a new one first.
         while True:
             try:
+                if not client.connected and not await client.connect():
+                    raise HandoffError("could not reconnect")
                 _check(await self._write_docked(client, False))
                 break
             except (HandoffError, ModbusException) as error:
@@ -156,29 +165,58 @@ class Robot:
                     ) from error
             await asyncio.sleep(POLL_TIME)
         await self._wait_for(client, handoff, done=False, ready=True)
+        if handoff.should_ask_station:
+            handoff.record_memory(await self._read_memory(client))
 
     async def _wait_for(self, client, handoff, **wanted: bool) -> None:
         """Read "ready" and "done" until they match, or time runs out."""
         while True:
             answer = _check(
                 await client.read_discrete_inputs(
-                    reg.DI_READY, count=2, device_id=reg.DEVICE_ID
+                    reg.DI_READY, count=3, device_id=reg.DEVICE_ID
                 )
             )
             state = {"ready": answer.bits[0], "done": answer.bits[1]}
             if all(state[name] == value for name, value in wanted.items()):
                 return
+            if answer.bits[2]:
+                raise HandoffError(
+                    "station is blocked and needs an operator"
+                )
             if self._time_is_up(handoff):
                 goal = " and ".join(
                     f"{name} {'on' if value else 'off'}"
                     for name, value in wanted.items()
                 )
                 raise HandoffError(f"time limit reached, waiting for {goal}")
+            if handoff.stage in (Stage.DOCKED, Stage.TRANSFER):
+                await self._send_heartbeat_if_due(client)
             await asyncio.sleep(POLL_TIME)
 
     def _time_is_up(self, handoff: Handoff) -> bool:
         stage, started = handoff.history[-1]
         return time.monotonic() - started >= self.limits.for_stage(stage)
+
+    async def _send_heartbeat_if_due(self, client) -> None:
+        if time.monotonic() - self._last_beat_time >= HEARTBEAT_TIME:
+            await self._send_heartbeat(client)
+
+    async def _send_heartbeat(self, client) -> None:
+        self._beat = (self._beat + 1) % 65536
+        self._last_beat_time = time.monotonic()
+        _check(
+            await client.write_register(
+                reg.HR_HEARTBEAT, self._beat, device_id=reg.DEVICE_ID
+            )
+        )
+
+    async def _read_memory(self, client) -> StationMemory:
+        answer = _check(
+            await client.read_input_registers(
+                reg.IR_BOOT_ID, count=4, device_id=reg.DEVICE_ID
+            )
+        )
+        return StationMemory(*answer.registers)
 
     async def _write_docked(self, client, value: bool):
         return await client.write_coil(

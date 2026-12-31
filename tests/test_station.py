@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import pytest
 from pymodbus.client import AsyncModbusTcpClient
 
 from fleet_sim import registers as reg
@@ -43,10 +44,35 @@ async def read_state(client):
     return (*bits.bits[:2], *regs.registers)
 
 
+async def beat(client):
+    """Send one heartbeat: change the number, like a living robot."""
+    answer = await client.read_holding_registers(reg.HR_HEARTBEAT)
+    await client.write_register(
+        reg.HR_HEARTBEAT, (answer.registers[0] + 1) % 65536
+    )
+
+
+async def read_fault(client):
+    return (await client.read_discrete_inputs(reg.DI_FAULT)).bits[0]
+
+
+async def read_memory(client):
+    """Return (boot ID, completed count, last order ID, last quantity)."""
+    answer = await client.read_input_registers(reg.IR_BOOT_ID, count=4)
+    return tuple(answer.registers)
+
+
+async def wait_for_fault(client):
+    async with asyncio.timeout(2):
+        while not await read_fault(client):
+            await asyncio.sleep(0.01)
+
+
 async def wait_for_state(client, wanted):
     """Keep reading until the station shows the wanted state."""
     async with asyncio.timeout(2):
         while await read_state(client) != wanted:
+            await beat(client)
             await asyncio.sleep(0.01)
 
 
@@ -130,5 +156,91 @@ def test_never_done_setting_stays_busy():
             await wait_for_state(client, BUSY)
             await asyncio.sleep(0.3)
             assert await read_state(client) == BUSY
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("beats_first", [False, True])
+def test_lost_robot_stops_the_transfer_and_blocks_the_station(beats_first):
+    async def scenario():
+        async with running_station(
+            transfer_time=0.4, heartbeat_timeout=0.2
+        ) as (station, client):
+            await dock(client, order_id=1, quantity=5)
+            if beats_first:
+                await wait_for_state(client, BUSY)
+                await beat(client)
+            await wait_for_fault(client)  # no heartbeat from here on
+            await asyncio.sleep(0.5)  # longer than the transfer
+            assert await read_state(client) == BUSY
+            assert not station.done_was_set
+            assert (await read_memory(client))[1:] == (0, 0, 0)
+
+    asyncio.run(scenario())
+
+
+def test_robot_lost_after_done_also_blocks_the_station():
+    async def scenario():
+        async with running_station(
+            transfer_time=0.05, heartbeat_timeout=0.2
+        ) as (station, client):
+            await dock(client, order_id=1, quantity=5)
+            await wait_for_state(client, (False, True, 5, 1))
+            await wait_for_fault(client)
+            assert (await read_memory(client))[1:] == (1, 1, 5)
+
+    asyncio.run(scenario())
+
+
+def test_only_the_operator_can_unblock_the_station():
+    async def scenario():
+        async with running_station(
+            transfer_time=0.05, heartbeat_timeout=0.1
+        ) as (station, client):
+            station.press_reset()  # an early press must not count later
+            await dock(client, order_id=1, quantity=5)
+            await wait_for_fault(client)
+            await undock(client)
+            await asyncio.sleep(0.2)
+            assert await read_fault(client)
+            assert await read_state(client) == BUSY
+            await dock(client, order_id=1, quantity=5)  # left at the dock
+            station.press_reset()
+            await wait_for_state(client, IDLE)
+            assert not await read_fault(client)
+            await asyncio.sleep(0.1)
+            assert await read_state(client) == IDLE
+
+    asyncio.run(scenario())
+
+
+def test_heartbeat_keeps_a_long_transfer_going():
+    async def scenario():
+        async with running_station(
+            transfer_time=0.6, heartbeat_timeout=0.2
+        ) as (station, client):
+            await dock(client, order_id=1, quantity=5)
+            await wait_for_state(client, (False, True, 5, 1))
+
+    asyncio.run(scenario())
+
+
+def test_memory_survives_a_reset_but_not_a_restart():
+    async def scenario():
+        async with running_station(transfer_time=0.02) as (station, client):
+            boot_id, *rest = await read_memory(client)
+            assert boot_id != 0 and rest == [0, 0, 0]
+            for count, order_id in enumerate((7, 8), 1):
+                await dock(client, order_id, quantity=5)
+                await wait_for_state(client, (False, True, 5, order_id))
+                await undock(client)
+                await wait_for_state(client, IDLE)
+                assert await read_memory(client) == (
+                    boot_id, count, order_id, 5
+                )
+
+        async with running_station() as (station, client):
+            new_boot_id, *rest = await read_memory(client)
+            assert new_boot_id != boot_id and rest == [0, 0, 0]
 
     asyncio.run(scenario())

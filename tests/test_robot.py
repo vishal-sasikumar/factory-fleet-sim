@@ -130,13 +130,13 @@ def test_order_is_written_before_docked(monkeypatch, docked_writes):
             StuckBitStation,
             {"stuck": (reg.DI_READY, False), "transfer_time": 60},
             "DOCKED: time limit reached, waiting for ready off",
-            Delivered.UNKNOWN,
+            Delivered.NO,
         ),
         (
             Station,
             {"never_done": True},
             "TRANSFER: time limit reached, waiting for done on",
-            Delivered.UNKNOWN,
+            Delivered.NO,
         ),
         (
             StuckBitStation,
@@ -208,13 +208,13 @@ def test_wrong_results_are_saved_and_robot_undocks(
     assert not still_docked
 
 
-def test_lost_reply_to_docked_is_unknown_and_never_resent(docked_writes):
+def test_lost_reply_to_docked_is_never_resent(docked_writes):
     docked_writes.fail_value = True
     docked_writes.fail_times = 1
     docked_writes.lose_reply_only = True
     handoff, still_docked = deliver(transfer_time=60)
     assert handoff.failure_reason.startswith("DOCKED: ")
-    assert handoff.delivered is Delivered.UNKNOWN
+    assert handoff.delivered is Delivered.NO  # the station told us
     assert docked_writes.sent == [True, False]
     assert not still_docked
 
@@ -281,3 +281,92 @@ def test_station_stops_during_transfer():
     assert handoff.failure_reason.startswith("TRANSFER: ")
     assert handoff.delivered is Delivered.UNKNOWN
     assert stages(handoff)[-2:] == [Stage.UNDOCKING, Stage.FAILED]
+
+
+def drop_connections(station):
+    """Cut every open connection, like a pulled network cable."""
+    for connection in list(station._server.active_connections.values()):
+        connection.close()
+
+
+async def wait_until_docked(station):
+    async with asyncio.timeout(2):
+        while await station._get(2, reg.DI_READY):
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)  # let the robot reach TRANSFER
+
+
+def test_dropped_connection_during_transfer_is_recovered():
+    """The robot reconnects and undocks, and the station works again."""
+
+    async def scenario():
+        async with Station(port=0, transfer_time=0.3) as station:
+            delivery = asyncio.create_task(deliver_to(station.port))
+            await wait_until_docked(station)
+            drop_connections(station)
+            return await delivery, await deliver_to(station.port, 2, 8)
+
+    dropped, next_one = asyncio.run(scenario())
+    assert dropped.failure_reason.startswith("TRANSFER: ")
+    assert dropped.delivered is Delivered.NO
+    assert next_one.stage is Stage.FINISHED
+
+
+def test_connection_dropped_after_the_parts_arrived():
+    """The robot never sees "done", but the station remembers."""
+
+    class DropsWhenDone(Station):
+        async def _report_done(self):
+            await super()._report_done()
+            drop_connections(self)
+
+    handoff, still_docked = deliver(DropsWhenDone)
+    assert handoff.stage is Stage.FAILED
+    assert handoff.reported_order_id is None
+    assert handoff.delivered is Delivered.YES
+    assert not still_docked
+
+
+def test_restarted_station_has_forgotten_so_it_stays_unknown():
+    async def scenario():
+        async with Station(port=0, transfer_time=0.3) as station:
+            delivery = asyncio.create_task(deliver_to(station.port))
+            await wait_until_docked(station)
+            await station.stop()
+            await station.start()  # same port, new boot ID
+            return await delivery
+
+    handoff = asyncio.run(scenario())
+    assert handoff.stage is Stage.FAILED
+    assert handoff.memory_before is not None
+    assert handoff.delivered is Delivered.UNKNOWN
+
+
+def test_robot_sends_heartbeats_during_a_long_transfer():
+    async def scenario():
+        limits = TimeLimits(transfer=2.0)
+        robot = Robot("robot-1", drive_time=0, limits=limits)
+        async with Station(
+            port=0, transfer_time=1.0, heartbeat_timeout=0.5
+        ) as station:
+            dock = Dock("A", station.port)
+            return await robot.deliver(1, 5, dock, nothing_to_save)
+
+    assert asyncio.run(scenario()).stage is Stage.FINISHED
+
+
+def test_robot_gives_up_at_once_if_the_station_needs_an_operator(
+    docked_writes,
+):
+    async def scenario():
+        async with Station(port=0) as station:
+            await station._set_bit(reg.DI_READY, False)
+            await station._set_bit(reg.DI_FAULT, True)
+            return await deliver_to(station.port)
+
+    handoff = asyncio.run(scenario())
+    assert handoff.failure_reason == (
+        "WAIT_READY: station is blocked and needs an operator"
+    )
+    assert handoff.delivered is Delivered.NO
+    assert docked_writes.sent == []

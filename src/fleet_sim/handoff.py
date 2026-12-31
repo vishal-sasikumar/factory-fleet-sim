@@ -37,6 +37,16 @@ class Delivered(Enum):
 
 
 @dataclass(frozen=True)
+class StationMemory:
+    """What the station remembers, in register order."""
+
+    boot_id: int
+    completed_count: int
+    last_order_id: int
+    last_quantity: int
+
+
+@dataclass(frozen=True)
 class TimeLimits:
     """Seconds allowed for each stage, and for one Modbus request."""
 
@@ -62,12 +72,12 @@ class TimeLimits:
     def longest_visit(self) -> float:
         """The longest one robot can keep a station to itself.
 
-        Each of the 4 stages can run over by up to 2 requests.
+        Each of the 4 stages can run over by up to 4 requests.
         """
         stages = (
             self.wait_ready + self.docked + self.transfer + self.undocking
         )
-        return stages + 8 * self.request + self.save
+        return stages + 16 * self.request + self.save
 
     def wait_turn(self, robots_ahead: int) -> float:
         """Long enough even if every robot ahead is very slow."""
@@ -90,6 +100,7 @@ class Handoff:
         self.quantity = quantity
         self.reported_order_id: int | None = None  # from the station
         self.reported_quantity: int | None = None
+        self.memory_before: StationMemory | None = None
         self.delivered = Delivered.NO
         self.failure_reason: str | None = None
         self.stage = Stage.DRIVING
@@ -130,6 +141,38 @@ class Handoff:
                 f"station reported {quantity}"
             )
         else:
+            self.delivered = Delivered.YES
+
+    @property
+    def should_ask_station(self) -> bool:
+        """True if the results were never read, so we cannot be sure.
+
+        Wrong results stay unknown. Asking again would not help.
+        """
+        return (
+            self.delivered is Delivered.UNKNOWN
+            and self.reported_order_id is None
+        )
+
+    def record_memory(self, after: StationMemory) -> None:
+        """Use the station's memory to settle an unknown delivery.
+
+        Only call this once the station has reset, so no transfer
+        can still be running.
+        """
+        before = self.memory_before
+        if not self.should_ask_station or before is None:
+            return
+        if after.boot_id != before.boot_id:
+            return  # it restarted and forgot, so stay unknown
+        if after.completed_count == before.completed_count:
+            self.delivered = Delivered.NO
+        elif after == StationMemory(
+            before.boot_id,
+            (before.completed_count + 1) % 65536,
+            self.order_id,
+            self.quantity,
+        ):
             self.delivered = Delivered.YES
 
     def finish(self) -> None:

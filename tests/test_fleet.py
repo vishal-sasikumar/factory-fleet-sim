@@ -90,7 +90,8 @@ def test_one_bad_station_does_not_stop_the_others(database):
 def test_station_that_never_finishes(database):
     database.add_order(1, 5, "A")
     row = run_fleet(database, {"A": fast_station(never_done=True)})[1]
-    assert (row["status"], row["delivered"]) == ("FAILED", "unknown")
+    # "Unknown" is settled as "no", because the station remembers.
+    assert (row["status"], row["delivered"]) == ("FAILED", "no")
     assert row["failure_reason"].startswith("TRANSFER: time limit reached")
 
 

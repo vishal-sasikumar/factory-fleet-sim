@@ -2,7 +2,13 @@
 
 import pytest
 
-from fleet_sim.handoff import Delivered, Handoff, Stage, TimeLimits
+from fleet_sim.handoff import (
+    Delivered,
+    Handoff,
+    Stage,
+    StationMemory,
+    TimeLimits,
+)
 
 
 def handoff_at(*stages):
@@ -113,3 +119,42 @@ def test_default_limits_match_the_design():
 def test_request_limit_must_be_below_every_stage_limit(request_limit):
     with pytest.raises(ValueError, match="request limit"):
         TimeLimits(request=request_limit)
+
+
+BEFORE = StationMemory(
+    boot_id=77, completed_count=65535, last_order_id=1, last_quantity=5
+)
+
+
+@pytest.mark.parametrize(
+    "after, delivered",
+    [
+        # Nothing new was completed. The last order only looks like ours.
+        (BEFORE, Delivered.NO),
+        # Exactly one more, and it is ours. The count wraps round to 0.
+        (StationMemory(77, 0, 1, 5), Delivered.YES),
+        (StationMemory(77, 0, 1, 4), Delivered.UNKNOWN),  # wrong count
+        (StationMemory(77, 0, 2, 5), Delivered.UNKNOWN),  # wrong order
+        (StationMemory(77, 1, 1, 5), Delivered.UNKNOWN),  # two more
+        (StationMemory(78, 0, 0, 0), Delivered.UNKNOWN),  # restarted
+    ],
+)
+def test_station_memory_settles_an_unknown_delivery(after, delivered):
+    handoff = handoff_at(*TO_READY)
+    handoff.memory_before = BEFORE
+    handoff.move_to(Stage.DOCKED)
+    handoff.record_failure("connection lost")
+    handoff.move_to(Stage.UNDOCKING)
+    handoff.record_memory(after)
+    assert handoff.delivered is delivered
+
+
+def test_station_memory_never_overrules_wrong_results():
+    handoff = handoff_at(*TO_READY)
+    handoff.memory_before = BEFORE
+    handoff.move_to(Stage.DOCKED)
+    handoff.move_to(Stage.TRANSFER)
+    handoff.record_results(order_id=1, quantity=4)
+    handoff.move_to(Stage.UNDOCKING)
+    handoff.record_memory(StationMemory(77, 0, 1, 5))
+    assert handoff.delivered is Delivered.UNKNOWN

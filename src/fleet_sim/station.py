@@ -1,6 +1,8 @@
 """A simulated PLC station: a Modbus TCP server that receives parts."""
 
 import asyncio
+import random
+import time
 from contextlib import suppress
 
 from pymodbus.server import ModbusTcpServer
@@ -12,6 +14,10 @@ from fleet_sim import registers as reg
 COILS, DISCRETE_INPUTS, HOLDING_REGISTERS, INPUT_REGISTERS = 1, 2, 3, 4
 
 SCAN_TIME = 0.01  # seconds between checks, like a PLC scan cycle
+
+
+class RobotLost(Exception):
+    """The docked robot's heartbeat stopped."""
 
 
 def _bits(count: int) -> list[SimData]:
@@ -34,14 +40,20 @@ class Station:
         host: str = "127.0.0.1",
         port: int = 5020,
         transfer_time: float = 0.5,
+        heartbeat_timeout: float = 2.0,
         count_error: int = 0,
         never_done: bool = False,
     ) -> None:
         self.host = host
         self.port = port  # 0 means "pick any free port"
         self.transfer_time = transfer_time
+        self.heartbeat_timeout = heartbeat_timeout
         self.count_error = count_error
         self.never_done = never_done
+        self._completed_count = 0
+        self._last_beat = 0
+        self._last_beat_time = 0.0
+        self._reset_button = asyncio.Event()
         self._server: ModbusTcpServer | None = None
         self._task: asyncio.Task | None = None
 
@@ -50,11 +62,13 @@ class Station:
         # Bits are created in groups of 16. We only use the first ones.
         device = SimDevice(
             reg.DEVICE_ID,
-            simdata=(_bits(16), _bits(16), _registers(2), _registers(2)),
+            simdata=(_bits(16), _bits(16), _registers(3), _registers(6)),
         )
         self._server = ModbusTcpServer(device, address=(self.host, self.port))
         await self._server.serve_forever(background=True)
         self.port = self._server.transport.sockets[0].getsockname()[1]
+        self._completed_count = 0
+        await self._set_register(reg.IR_BOOT_ID, random.randint(1, 65535))
         await self._reset()
         self._task = asyncio.create_task(self._run())
 
@@ -75,32 +89,50 @@ class Station:
     async def __aexit__(self, *exc_info) -> None:
         await self.stop()
 
+    def press_reset(self) -> None:
+        """The operator checked that the dock is clear and pressed reset."""
+        self._reset_button.set()
+
     async def _run(self) -> None:
         """The PLC program: wait for a robot, take the parts, reset."""
         while True:
-            await self._wait_for_docked(True)
+            await self._wait_for_docked()
             await self._set_bit(reg.DI_READY, False)
-            if await self._transfer():
-                await self._report_done()
-            await self._wait_for_docked(False)
+            try:
+                if await self._transfer():
+                    await self._report_done()
+                await self._wait_for_undocked()
+            except RobotLost:
+                await self._wait_for_operator()
             await self._reset()
 
     async def _transfer(self) -> bool:
         """Simulate moving parts. Return False if the robot leaves early."""
-        loop = asyncio.get_running_loop()
-        end = loop.time() + self.transfer_time
-        while self.never_done or loop.time() < end:
+        self._last_beat_time = time.monotonic()
+        # Do not move any parts before the first sign of life.
+        while not await self._heartbeat_changed():
             if not await self._is_docked():
                 return False
+            await asyncio.sleep(SCAN_TIME)
+
+        end = time.monotonic() + self.transfer_time
+        while self.never_done or time.monotonic() < end:
+            if not await self._is_docked():
+                return False
+            await self._heartbeat_changed()
             await asyncio.sleep(SCAN_TIME)
         return await self._is_docked()
 
     async def _report_done(self) -> None:
         order_id = await self._get(HOLDING_REGISTERS, reg.HR_ORDER_ID)
         quantity = await self._get(HOLDING_REGISTERS, reg.HR_QUANTITY)
-        await self._set_register(
-            reg.IR_PARTS_RECEIVED, quantity + self.count_error
+        received = quantity + self.count_error
+        # Update the memory in one write, so it is never half finished.
+        self._completed_count = (self._completed_count + 1) % 65536
+        await self._set_registers(
+            reg.IR_COMPLETED_COUNT, [self._completed_count, order_id, received]
         )
+        await self._set_register(reg.IR_PARTS_RECEIVED, received)
         await self._set_register(reg.IR_COMPLETED_ORDER_ID, order_id)
         # Set "done" last, so the robot never sees it with old results.
         await self._set_bit(reg.DI_DONE, True)
@@ -110,11 +142,44 @@ class Station:
         await self._set_bit(reg.DI_DONE, False)
         await self._set_register(reg.IR_PARTS_RECEIVED, 0)
         await self._set_register(reg.IR_COMPLETED_ORDER_ID, 0)
+        await self._set_bit(reg.DI_FAULT, False)
+        # The next robot must send a number that differs from this one.
+        self._last_beat = await self._get(HOLDING_REGISTERS, reg.HR_HEARTBEAT)
         await self._set_bit(reg.DI_READY, True)
 
-    async def _wait_for_docked(self, wanted: bool) -> None:
-        while await self._is_docked() != wanted:
+    async def _wait_for_operator(self) -> None:
+        """Stay blocked, even if "docked" goes off by itself.
+
+        A real robot could still be standing at the dock, so the station
+        must not decide alone that it is safe to continue.
+        """
+        self._reset_button.clear()
+        await self._set_bit(reg.DI_FAULT, True)
+        await self._reset_button.wait()
+        await self._server.async_setValues(
+            reg.DEVICE_ID, COILS, reg.COIL_DOCKED, [False]
+        )
+
+    async def _wait_for_docked(self) -> None:
+        while not await self._is_docked():
             await asyncio.sleep(SCAN_TIME)
+
+    async def _wait_for_undocked(self) -> None:
+        while await self._is_docked():
+            await self._heartbeat_changed()
+            await asyncio.sleep(SCAN_TIME)
+
+    async def _heartbeat_changed(self) -> bool:
+        """Check the heartbeat. Raise RobotLost if it stopped too long ago."""
+        beat = await self._get(HOLDING_REGISTERS, reg.HR_HEARTBEAT)
+        now = time.monotonic()
+        if beat != self._last_beat:
+            self._last_beat = beat
+            self._last_beat_time = now
+            return True
+        if now - self._last_beat_time >= self.heartbeat_timeout:
+            raise RobotLost
+        return False
 
     async def _is_docked(self) -> bool:
         return bool(await self._get(COILS, reg.COIL_DOCKED))
@@ -131,6 +196,9 @@ class Station:
         )
 
     async def _set_register(self, address: int, value: int) -> None:
+        await self._set_registers(address, [value])
+
+    async def _set_registers(self, address: int, values: list[int]) -> None:
         await self._server.async_setValues(
-            reg.DEVICE_ID, INPUT_REGISTERS, address, [value]
+            reg.DEVICE_ID, INPUT_REGISTERS, address, values
         )
