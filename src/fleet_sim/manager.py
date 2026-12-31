@@ -1,21 +1,23 @@
 """The fleet manager: gives orders to the robot and tracks the result."""
 
+from fleet_sim.handoff import Handoff, Stage
 from fleet_sim.orders import Order
-from fleet_sim.robot import HandoffError, Robot
+from fleet_sim.robot import Robot
 
 
 class FleetManager:
-    """Step 1 has one robot, so there is no choosing or queueing yet."""
+    """There is one robot, so there is no choosing or queueing yet."""
 
     def __init__(self, robot: Robot) -> None:
         self.robot = robot
 
-    async def run_order(self, order: Order) -> None:
-        """Run one order and record whether it ended COMPLETE or FAILED."""
+    async def run_order(self, order: Order) -> Handoff:
+        """Run one order, record how it ended, and return the details."""
         order.assign()
-        try:
-            await self.robot.deliver(order.order_id, order.quantity)
-        except HandoffError as error:
-            order.fail(str(error))
-        else:
+        handoff = await self.robot.deliver(order.order_id, order.quantity)
+        order.delivered = handoff.delivered
+        if handoff.stage is Stage.FINISHED:
             order.complete()
+        else:
+            order.fail(handoff.failure_reason)
+        return handoff

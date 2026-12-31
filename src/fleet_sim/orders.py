@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from fleet_sim.handoff import Delivered
+
 # One Modbus register holds 0 to 65535. We keep 0 free to mean "nothing".
 MIN_VALUE = 1
 MAX_VALUE = 65535
@@ -40,6 +42,7 @@ class Order:
     quantity: int
     status: OrderStatus = OrderStatus.NEW
     failure_reason: str | None = None
+    delivered: Delivered = Delivered.NO
 
     def __post_init__(self) -> None:
         check_range("order_id", self.order_id)

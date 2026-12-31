@@ -1,19 +1,20 @@
 """A simulated robot: drives to a station and hands parts over."""
 
 import asyncio
+import time
 from contextlib import suppress
 
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ModbusException
 
 from fleet_sim import registers as reg
+from fleet_sim.handoff import Handoff, Stage, TimeLimits
 
 POLL_TIME = 0.01  # seconds between reads while waiting
-REQUEST_TIMEOUT = 1  # seconds to wait for one Modbus answer
 
 
 class HandoffError(Exception):
-    """The delivery failed. The message says why."""
+    """A stage failed. The message says why."""
 
 
 class Robot:
@@ -23,76 +24,99 @@ class Robot:
         host: str = "127.0.0.1",
         port: int = 5020,
         drive_time: float = 0.5,
-        time_limit: float = 10.0,
+        limits: TimeLimits = TimeLimits(),
     ) -> None:
         self.name = name
         self.host = host
         self.port = port
         self.drive_time = drive_time
-        self.time_limit = time_limit  # seconds for the whole delivery
+        self.limits = limits
 
-    async def deliver(self, order_id: int, quantity: int) -> None:
-        """Deliver one order. Raise HandoffError if anything goes wrong."""
-        deadline = asyncio.get_running_loop().time() + self.time_limit
+    async def deliver(self, order_id: int, quantity: int) -> Handoff:
+        """Deliver one order and return the record of what happened."""
+        handoff = Handoff(order_id, quantity)
         await asyncio.sleep(self.drive_time)  # simulated driving
         client = AsyncModbusTcpClient(
             self.host,
             port=self.port,
-            timeout=REQUEST_TIMEOUT,
-            retries=0,
+            timeout=self.limits.request,
+            retries=0,  # we decide ourselves what is safe to resend
             reconnect_delay=0,  # do not reconnect by itself
         )
         try:
-            if not await client.connect():
-                raise HandoffError("could not connect to station")
-            await self._hand_over(client, order_id, quantity, deadline)
-        except ModbusException as error:
-            raise HandoffError(f"connection problem: {error}") from error
+            await self._run_stages(client, handoff)
         finally:
+            if handoff.stage not in (Stage.FINISHED, Stage.FAILED):
+                # The program was stopped halfway. Try once to undock.
+                with suppress(ModbusException):
+                    await self._write_docked(client, False)
             client.close()
+        return handoff
 
-    async def _hand_over(self, client, order_id, quantity, deadline) -> None:
-        await self._wait_for(client, deadline, ready=True, done=False)
+    async def _run_stages(self, client, handoff: Handoff) -> None:
+        handoff.move_to(Stage.WAIT_READY)
+        try:
+            await self._prepare(client, handoff)
+            handoff.move_to(Stage.DOCKED)
+            await self._dock(client, handoff)
+            handoff.move_to(Stage.TRANSFER)
+            await self._transfer(client, handoff)
+        except (HandoffError, ModbusException) as error:
+            handoff.record_failure(str(error))
 
-        # Write the order first, then set "docked".
+        if handoff.stage is not Stage.WAIT_READY:
+            # Docking was attempted, so always undock, even after a failure.
+            handoff.move_to(Stage.UNDOCKING)
+            try:
+                await self._undock(client, handoff)
+            except (HandoffError, ModbusException) as error:
+                handoff.record_failure(str(error))
+        handoff.finish()
+
+    async def _prepare(self, client, handoff: Handoff) -> None:
+        if not await client.connect():
+            raise HandoffError("could not connect to station")
+        await self._wait_for(client, handoff, ready=True, done=False)
+        # Write the order first. "Docked" is only set in the next stage.
         _check(
             await client.write_registers(
-                reg.HR_ORDER_ID, [order_id, quantity], device_id=reg.DEVICE_ID
+                reg.HR_ORDER_ID,
+                [handoff.order_id, handoff.quantity],
+                device_id=reg.DEVICE_ID,
             )
         )
-        try:
-            _check(await self._set_docked(client, True))
-            await self._wait_for(client, deadline, done=True)
-            await self._check_result(client, order_id, quantity)
-        finally:
-            # Always undock, even after an error. If the connection is
-            # gone this cannot work, so do not hide the first error.
-            with suppress(ModbusException):
-                await self._set_docked(client, False)
 
-        await self._wait_for(client, deadline, done=False)
+    async def _dock(self, client, handoff: Handoff) -> None:
+        # Send this only once. Never resend the start signal.
+        _check(await self._write_docked(client, True))
+        await self._wait_for(client, handoff, ready=False)
 
-    async def _check_result(self, client, order_id, quantity) -> None:
+    async def _transfer(self, client, handoff: Handoff) -> None:
+        await self._wait_for(client, handoff, done=True)
         answer = _check(
             await client.read_input_registers(
                 reg.IR_PARTS_RECEIVED, count=2, device_id=reg.DEVICE_ID
             )
         )
         parts_received, completed_id = answer.registers
-        if completed_id != order_id:
-            raise HandoffError(
-                f"wrong order ID: sent {order_id}, "
-                f"station reported {completed_id}"
-            )
-        if parts_received != quantity:
-            raise HandoffError(
-                f"wrong count: sent {quantity}, "
-                f"station received {parts_received}"
-            )
+        handoff.record_results(completed_id, parts_received)
 
-    async def _wait_for(self, client, deadline, **wanted: bool) -> None:
+    async def _undock(self, client, handoff: Handoff) -> None:
+        # Clearing "docked" twice is safe, so resend until it works.
+        while True:
+            try:
+                _check(await self._write_docked(client, False))
+                break
+            except (HandoffError, ModbusException) as error:
+                if self._time_is_up(handoff):
+                    raise HandoffError(
+                        f"could not clear docked: {error}"
+                    ) from error
+            await asyncio.sleep(POLL_TIME)
+        await self._wait_for(client, handoff, done=False, ready=True)
+
+    async def _wait_for(self, client, handoff, **wanted: bool) -> None:
         """Read "ready" and "done" until they match, or time runs out."""
-        loop = asyncio.get_running_loop()
         while True:
             answer = _check(
                 await client.read_discrete_inputs(
@@ -102,7 +126,7 @@ class Robot:
             state = {"ready": answer.bits[0], "done": answer.bits[1]}
             if all(state[name] == value for name, value in wanted.items()):
                 return
-            if loop.time() >= deadline:
+            if self._time_is_up(handoff):
                 goal = " and ".join(
                     f"{name} {'on' if value else 'off'}"
                     for name, value in wanted.items()
@@ -110,7 +134,11 @@ class Robot:
                 raise HandoffError(f"time limit reached, waiting for {goal}")
             await asyncio.sleep(POLL_TIME)
 
-    async def _set_docked(self, client, value: bool):
+    def _time_is_up(self, handoff: Handoff) -> bool:
+        stage, started = handoff.history[-1]
+        return time.monotonic() - started >= self.limits.for_stage(stage)
+
+    async def _write_docked(self, client, value: bool):
         return await client.write_coil(
             reg.COIL_DOCKED, value, device_id=reg.DEVICE_ID
         )
