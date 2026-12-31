@@ -93,6 +93,15 @@ class Station:
         """The operator checked that the dock is clear and pressed reset."""
         self._reset_button.set()
 
+    async def wait_until_undocked(self, limit: float) -> bool:
+        """Return False if a robot is still docked after the limit."""
+        deadline = time.monotonic() + limit
+        while await self._is_docked():
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(SCAN_TIME)
+        return True
+
     async def _run(self) -> None:
         """The PLC program: wait for a robot, take the parts, reset."""
         while True:

@@ -1,7 +1,8 @@
-"""Commands for the operator: answer held orders and reset stations."""
+"""Commands for the operator: orders, held orders and stations."""
 
 import argparse
 import asyncio
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -26,6 +27,16 @@ def list_held(database: Database) -> None:
             f"station {row['station']}, {row['robot']}"
         )
         print(f"    reason: {row['failure_reason']}")
+
+
+def add_order(
+    database: Database, order_id: int, quantity: int, station: str
+) -> None:
+    try:
+        database.add_order(order_id, quantity, station)
+    except sqlite3.IntegrityError as error:
+        raise OperatorError(f"order refused: {error}") from error
+    print(f"order {order_id}: added")
 
 
 def answer(database: Database, order_id: int, delivered: bool) -> None:
@@ -78,12 +89,17 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--db", default="demo.db", help="database file")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("held", help="list the held orders")
+    command = commands.add_parser("add-order", help="add a new order")
+    command.add_argument("order_id", type=int)
+    command.add_argument("quantity", type=int)
+    command.add_argument("station")
     for name in ("delivered", "not-delivered"):
         command = commands.add_parser(name, help=f"the parts were {name}")
         command.add_argument("order_id", type=int)
     command = commands.add_parser("reset-station", help="unblock a station")
     command.add_argument("station")
     command.add_argument("--port", type=int, required=True)
+    command.add_argument("--host", default="127.0.0.1")
     options = parser.parse_args(arguments)
 
     try:
@@ -92,11 +108,19 @@ def main(arguments: list[str] | None = None) -> int:
         database = Database(options.db)
         if options.command == "held":
             list_held(database)
+        elif options.command == "add-order":
+            add_order(
+                database, options.order_id, options.quantity, options.station
+            )
         elif options.command == "reset-station":
             reply = input("Did you check that the dock is empty? (yes/no) ")
             if reply.strip().lower() != "yes":
                 raise OperatorError("not reset, check the dock first")
-            asyncio.run(reset_station(database, options.station, options.port))
+            asyncio.run(
+                reset_station(
+                    database, options.station, options.port, options.host
+                )
+            )
         else:
             answer(database, options.order_id, options.command == "delivered")
     except OperatorError as error:

@@ -1,6 +1,7 @@
 """The fleet manager: shares the orders in the database between robots."""
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from fleet_sim.robot import HandoffLost, Robot
 
 MAX_ROBOTS = 5
 IDLE_TIME = 0.05  # seconds a free robot waits before it looks again
+
+log = logging.getLogger(__name__)
 
 
 class FleetManager:
@@ -56,17 +59,28 @@ class FleetManager:
             else CppRobot(f"robot-{number}", driver=cpp_driver, **settings)
             for number in range(1, robot_count + 1)
         ]
+        self._stopping = False
+        self._keep_running = False
         self._busy_robots = 0
         self._taking = asyncio.Lock()  # one robot chooses at a time
 
-    async def run_all(self) -> None:
+    def stop(self) -> None:
+        """Take no new orders. Robots finish the order they have."""
+        self._stopping = True
+
+    async def run_all(self, keep_running: bool = False) -> None:
         """Settle old orders, then run until there is nothing left to do.
+
+        With keep_running, wait for new orders until stop() is called.
 
         Only one program at a time can do this with one database.
 
         If our own code breaks for one robot, the others still finish their
         work first. Then the error is raised, so it is never hidden.
         """
+        self._keep_running = keep_running
+        for health in self.health.values():
+            health.gives_up = not keep_running
         with self.database.only_program():
             await recover_orders(self.database, self.docks, self.limits)
             checker = asyncio.create_task(self._check_paused_stations())
@@ -83,14 +97,24 @@ class FleetManager:
 
     async def _work(self, robot: Robot) -> None:
         """One robot takes orders until there are none left."""
-        while robot.powered:
+        try:
+            await self._take_and_deliver(robot)
+        except Exception:
+            if self._keep_running:
+                # Do not go on with a broken fleet for days. Stop safely,
+                # so it can be started again.
+                self.stop()
+            raise
+
+    async def _take_and_deliver(self, robot: Robot) -> None:
+        while robot.powered and not self._stopping:
             job = await self._take_order(robot)
             if job is not None:
                 try:
                     await self._run_order(robot, *job)
                 finally:
                     self._busy_robots -= 1
-            elif await self._nothing_left():
+            elif not self._keep_running and await self._nothing_left():
                 return
             else:
                 # Another robot may still bring its order back.
@@ -100,6 +124,8 @@ class FleetManager:
         # Database calls run in their own thread, so a slow save never
         # freezes the other robots.
         async with self._taking:
+            if self._stopping:
+                return None
             skip = [
                 name
                 for name, health in self.health.items()
@@ -172,6 +198,13 @@ class FleetManager:
             order,
             handoff.failure_reason,
             stage_durations(handoff),
+        )
+        log.info(
+            "[simulated] order %d, %s: %s%s",
+            order.order_id,
+            robot.name,
+            order.status.value,
+            f" ({handoff.failure_reason})" if handoff.failure_reason else "",
         )
 
     async def _settle_lost_handoff(self, handoff: Handoff, dock: Dock):

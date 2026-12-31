@@ -21,6 +21,7 @@ class StationHealth:
 
     def __init__(self, pause: float) -> None:
         self.pause = pause
+        self.gives_up = True  # False: keep checking for ever
         self.state = Health.OK
         self._failures = 0
         self._failed_checks = 0
@@ -62,7 +63,7 @@ class StationHealth:
 
     def _still_broken(self, now: float) -> None:
         self._failed_checks += 1
-        if self._failed_checks >= self.MAX_CHECKS:
+        if self.gives_up and self._failed_checks >= self.MAX_CHECKS:
             self.state = Health.GIVEN_UP
         else:
             self.state = Health.PAUSED
