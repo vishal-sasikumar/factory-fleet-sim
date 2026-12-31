@@ -4,7 +4,120 @@ Simulated robots deliver parts to simulated PLC stations over Modbus TCP. The
 orders and results live in a SQL database that acts as a small mock MES.
 Everything here is simulated. There are no real robots or PLCs.
 
-**Status:** steps 1 to 5 of 6 are done.
+**Status:** all 6 steps are done.
+
+![The dashboard with completed, held and failed orders](docs/dashboard.png)
+
+*The dashboard after the demo with `--bad-station`: one station counts wrong on
+purpose.*
+
+## Results (simulated)
+
+- **More robots help, but less each time:** 58 orders per minute with 1 robot,
+  152 with 3 and 192 with 5. With 5 robots, they spend 32% of their time
+  waiting, because there are only 2 stations.
+- **The prediction was close:** the measured speed was always lower than
+  predicted, by about 3% to 6%.
+- **C++ was not faster than Python here.** Most of the time is simulated driving
+  and transfer, which no language can speed up.
+- **0 of 9000 orders were delivered twice,** also with cut connections and
+  killed programs. This is what was measured, not a proof that it can never
+  happen.
+- **13 of 9000 orders failed,** all of them in the runs with faults. An order is
+  given up after 3 attempts. None of the 13 had arrived.
+- **A crashed driver costs the most speed** of the single faults, at the rates
+  chosen here: 96 orders per minute, instead of 152. A robot that is lost at the dock blocks the station until the
+  operator comes.
+- **With all faults together,** 589 of 600 orders were completed. In a typical
+  run, the slowest 5% took more than 46 s, because a retry goes to the back of
+  the queue.
+
+<!-- results start -->
+**Everything here is simulated.** There are no real robots or PLCs.
+
+- **Computer:** Intel(R) Core(TM) Ultra 9 275HX, 24 cores, Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39, Python 3.12.3. Run directly in WSL2, not in Docker.
+- **Commit:** `8e87d66`, from 2026-12-31T09:44:06+00:00 to 2026-12-31T11:26:34+00:00
+- **Chosen, not measured:** 0.5 s driving, 0.5 s transfer, 2 stations
+- **Orders:** 120 per run, half for each station, in a shuffled order (seeds 101, 102, 103, 104, 105). In a perfect A, B, A, B order, robots would wait less.
+- **Repeats:** 5 for every setup, run in mixed order. Numbers are the median (lowest–highest).
+- **Runs:** 75 valid, 8 invalid. All of them are in `results/`.
+
+### A. More robots
+
+| Robots | Driver | Best possible | Predicted | Measured orders/min | Cycle time, median (s) | Cycle time, 95% (s) | Overhead (ms) | Waiting for a turn (%) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | C++ | 60 | 60 | 58 (57–58) | 1.04 (1.04–1.04) | 1.05 (1.05–1.05) | 35 (35–35) | 0 (0–0) |
+| 1 | Python | 60 | 60 | 58 (58–58) | 1.04 (1.04–1.04) | 1.05 (1.05–1.05) | 37 (36–37) | 0 (0–0) |
+| 2 | C++ | 120 | 119 | 113 (113–113) | 1.05 (1.04–1.05) | 1.08 (1.08–1.08) | 36 (35–37) | 1 (1–2) |
+| 2 | Python | 120 | 119 | 113 (113–113) | 1.04 (1.04–1.05) | 1.08 (1.08–1.08) | 37 (36–38) | 1 (1–2) |
+| 3 | C++ | 180 | 158 | 152 (142–153) | 1.07 (1.05–1.07) | 1.61 (1.61–1.62) | 34 (34–37) | 12 (11–18) |
+| 3 | Python | 180 | 158 | 152 (142–154) | 1.06 (1.06–1.08) | 1.61 (1.60–1.62) | 38 (37–38) | 12 (11–17) |
+| 4 | C++ | 236 | 186 | 179 (164–181) | 1.09 (1.08–1.55) | 2.13 (1.66–2.15) | 35 (34–36) | 21 (20–28) |
+| 4 | Python | 236 | 186 | 178 (162–181) | 1.10 (1.09–1.55) | 2.13 (1.68–2.17) | 38 (35–41) | 21 (20–28) |
+| 5 | C++ | 236 | 205 | 192 (183–199) | 1.59 (1.58–1.59) | 2.15 (2.14–2.69) | 36 (35–36) | 32 (30–36) |
+| 5 | Python | 236 | 205 | 192 (182–198) | 1.58 (1.58–1.59) | 2.16 (2.16–2.70) | 39 (38–40) | 32 (30–36) |
+
+- **Best possible:** nobody ever waits. **Predicted:** robots wait in line, but
+  the software needs no time. Both were calculated and committed before measuring,
+  for 120 orders.
+- **Cycle time, 95%:** 95% of the orders were finished within this time.
+- **Overhead:** the median cycle time of an order minus its *measured* driving,
+  waiting and transfer times. It includes polling: the robot and the station each
+  look every 10 ms and 10 ms. (A free robot looks for work every 50 ms.)
+
+### B. Faults
+
+3 robots with the C++ driver. The faults come at random moments, on average:
+
+- `connection_cut`: every 5 s
+- `station_restart`: every 10 s
+- `driver_crash`: every 10 s
+- `fleet_crash`: every 20 s
+
+The seed of a run also sets its fault moments. One simulated operator does one job
+at a time and needs 5 s for each. That time is an assumption.
+"Without operator" leaves out the time when an order was on hold, or its station was
+blocked, until the operator was done. It still includes waiting in line again.
+
+| Fault | Faults per run | Orders completed | Orders/min | Cycle time, median (s) | 95% (s) | 95% without operator (s) | Operator actions per 100 orders |
+|---|---|---|---|---|---|---|---|
+| `connection_cut` | 11 (6–12) | 600 of 600 | 145 (139–150) | 1.07 (1.06–1.07) | 1.61 (1.61–16.13) | 1.61 (1.61–16.13) | 0.0 |
+| `driver_crash` | 4 (2–9) | 598 of 600 | 96 (70–114) | 1.59 (1.07–1.61) | 23.93 (4.52–58.92) | 18.74 (4.28–45.57) | 3.0 |
+| `fleet_crash` | 4 (0–7) | 600 of 600 | 143 (131–153) | 1.07 (1.06–1.09) | 14.60 (1.60–35.33) | 14.60 (1.60–35.33) | 0.0 |
+| `station_restart` | 5 (4–13) | 600 of 600 | 141 (116–150) | 1.06 (1.06–1.07) | 1.61 (1.61–15.59) | 1.61 (1.61–2.33) | 3.2 |
+| all four | 39 (24–54) | 589 of 600 | 77 (67–108) | 1.61 (1.10–1.61) | 46.59 (40.77–69.87) | 36.96 (30.60–49.58) | 7.5 |
+
+### Deliveries, checked against the stations' own logs
+
+- **0 of 9000** orders were delivered twice.
+- **0 of 9000** orders were marked COMPLETE without arriving.
+- **0 of 9000** orders arrived but were marked FAILED.
+- 13 orders ended as FAILED, 0 were not finished in time, and the fleet program
+  ended by itself 0 times.
+<!-- results end -->
+
+### How it was measured
+
+- The predictions, the settings and the code were committed before the full
+  benchmark. This is the first full run.
+- **Invalid runs:** 8 (in 8, the computer's clock jumped or stood still for more
+  than 2 s). Each was repeated with the same seed and is still in the raw data.
+- **Why the order matters:** each station gets 60 orders, but shuffled. In a
+  perfect A, B, A, B order, the same calculation gives 236 orders per minute
+  with 4 robots, not 186.
+- **The faults are far more frequent than in a real factory.** They were chosen
+  to put stress on the recovery.
+- Everything ran on one laptop. Real robots, networks and PLCs would give other
+  numbers.
+
+Run it yourself (the full benchmark took about 1 hour 45 minutes):
+
+    PYTHONPATH=src python -m benchmark.predict
+    PYTHONPATH=src python -m benchmark.run --trial
+    PYTHONPATH=src python -m benchmark.report --trial
+
+Without `--trial`, it runs the full benchmark. It goes on where it stopped, so
+move `results/full` away first to measure everything again.
 
 ## How it works
 
@@ -129,8 +242,8 @@ Every operator action is saved in the database.
 - The station key only works while all the robots run in one program.
 - A stopped robot, or a station that was given up, stays out until the fleet
   program is started again.
-- Robots can wait at a busy station while another station is free. Step 6
-  will measure this.
+- Robots can wait at a busy station while another station is free. The
+  results above show how much time this costs.
 - The fleet program needs Linux or WSL2, because of the file lock it uses.
 - An order that goes back in the queue after the robots have finished waits
   until the fleet runs again.
@@ -194,4 +307,4 @@ If ROS 2 is loaded in your terminal, run `unset PYTHONPATH` first.
 - [x] 3. Several robots, an order queue and a SQL mock MES
 - [x] 4. Faults and recovery
 - [x] 5. C++17 station driver, web dashboard, Docker and CI
-- [ ] 6. Benchmark with measured, simulated results
+- [x] 6. Benchmark with measured, simulated results
