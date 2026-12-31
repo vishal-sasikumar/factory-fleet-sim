@@ -1,0 +1,42 @@
+[
+  {
+    "robots": 1,
+    "robot_limit": 60.0,
+    "station_limit": 236.0655737704918,
+    "limit": 60.0,
+    "with_waiting": 60.0,
+    "waiting_share": 0.0
+  },
+  {
+    "robots": 2,
+    "robot_limit": 120.0,
+    "station_limit": 236.0655737704918,
+    "limit": 120.0,
+    "with_waiting": 119.00826446280992,
+    "waiting_share": 0.004149377593360996
+  },
+  {
+    "robots": 3,
+    "robot_limit": 180.0,
+    "station_limit": 236.0655737704918,
+    "limit": 180.0,
+    "with_waiting": 158.0079022101494,
+    "waiting_share": 0.11630976503417788
+  },
+  {
+    "robots": 4,
+    "robot_limit": 240.0,
+    "station_limit": 236.0655737704918,
+    "limit": 236.0655737704918,
+    "with_waiting": 186.31660894590507,
+    "waiting_share": 0.2128700841954904
+  },
+  {
+    "robots": 5,
+    "robot_limit": 300.0,
+    "station_limit": 236.0655737704918,
+    "limit": 236.0655737704918,
+    "with_waiting": 204.7172279547194,
+    "waiting_share": 0.30573707730172933
+  }
+]
