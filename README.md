@@ -4,7 +4,7 @@ Simulated robots deliver parts to simulated PLC stations over Modbus TCP. The
 orders and results live in a SQL database that acts as a small mock MES.
 Everything here is simulated. There are no real robots or PLCs.
 
-**Status:** steps 1 to 3 of 6 are done.
+**Status:** steps 1 to 4 of 6 are done.
 
 ## How it works
 
@@ -80,6 +80,15 @@ starts again, it settles every unfinished order first:
 Only one fleet program can use a database at a time. The tests really kill the
 program at random moments and check that no simulated order is delivered twice.
 
+## When a robot stops or a station breaks
+
+- A stopped robot cannot explain what happened, so the fleet manager asks the
+  station. If the parts did not arrive, another robot takes the order.
+- A station that fails 3 times in a row is paused for 10 s (a circuit breaker).
+  Then it is checked without an order, and only one order is risked at first.
+- After 3 failed checks, the station is given up. Its orders wait as NEW for the
+  next run.
+
 ## Operator commands
 
     PYTHONPATH=src python -m fleet_sim.operator_cli held
@@ -93,8 +102,8 @@ Every operator action is saved in the database.
 ## Known limitations
 
 - The station key only works while all the robots run in one program.
-- If a station breaks, its orders fail one after another. Step 4 will fix
-  this.
+- A stopped robot, or a station that was given up, stays out until the fleet
+  program is started again.
 - Robots can wait at a busy station while another station is free. Step 6
   will measure this.
 - The fleet program needs Linux or WSL2, because of the file lock it uses.
@@ -124,6 +133,6 @@ If ROS 2 is loaded in your terminal, run `unset PYTHONPATH` first.
 - [x] 1. One robot, one station, one order
 - [x] 2. Safe handoff with a timeout for each stage
 - [x] 3. Several robots, an order queue and a SQL mock MES
-- [ ] 4. Faults and recovery
+- [x] 4. Faults and recovery
 - [ ] 5. C++17 station driver, web dashboard, Docker and CI
 - [ ] 6. Benchmark with measured, simulated results

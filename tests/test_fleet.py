@@ -9,14 +9,21 @@ from contextlib import AsyncExitStack, suppress
 import pytest
 
 from fleet_sim.database import Database
+from fleet_sim import registers as reg
 from fleet_sim.docks import Dock
 from fleet_sim.handoff import TimeLimits
+from fleet_sim.health import StationHealth
 from fleet_sim.manager import FleetManager
 from fleet_sim.station import Station
 
 # Short limits keep the tests fast.
 LIMITS = TimeLimits(
-    wait_ready=0.3, docked=0.3, transfer=0.4, undocking=0.3, request=0.1
+    wait_ready=0.3,
+    docked=0.3,
+    transfer=0.4,
+    undocking=0.3,
+    request=0.1,
+    pause=0.1,
 )
 ALL_STAGES = [
     "DRIVING", "WAIT_TURN", "WAIT_READY", "DOCKED", "TRANSFER", "UNDOCKING"
@@ -115,6 +122,7 @@ def test_station_that_is_switched_off(database):
 
     def add_missing_station(manager):
         manager.docks["OFF"] = Dock("OFF", port)
+        manager.health["OFF"] = StationHealth(LIMITS.pause)
 
     row = run_fleet(database, {}, prepare=add_missing_station)[1]
     assert (row["status"], row["delivered"]) == ("FAILED", "no")
@@ -276,10 +284,10 @@ def test_chaos_never_delivers_an_order_twice(database, seed):
     arrived = sum((s.really_delivered for s in stations.values()), [])
     assert len(arrived) == len(set(arrived)), "delivered twice!"
     for order_id, row in rows.items():
-        assert row["status"] in ("COMPLETE", "HELD", "FAILED")
+        assert row["status"] != "ASSIGNED"
         if row["status"] == "COMPLETE":
             assert order_id in arrived
-        if row["status"] == "FAILED":
+        if row["status"] in ("NEW", "FAILED"):
             assert order_id not in arrived
     # Check that the trouble really happened.
     problems = [
@@ -289,3 +297,163 @@ def test_chaos_never_delivers_an_order_twice(database, seed):
         if attempt["problem"]
     ]
     assert problems
+
+
+async def wait_until(condition):
+    async with asyncio.timeout(5):
+        while not await condition():
+            await asyncio.sleep(0.005)
+
+
+def test_order_of_a_stopped_robot_goes_to_another_robot(database):
+    """The robot stops while driving. Nothing was docked."""
+    for order_id in (1, 2, 3):
+        database.add_order(order_id, 5, "A")
+
+    def stop_one_robot(manager):
+        robot = manager.robots[0]
+
+        async def stop_while_driving(*args):
+            asyncio.get_running_loop().call_later(0.005, robot.stop)
+            return await type(robot).deliver(robot, *args)
+
+        robot.deliver = stop_while_driving
+
+    rows = run_fleet(database, {"A": fast_station()}, prepare=stop_one_robot)
+    assert {row["status"] for row in rows.values()} == {"COMPLETE"}
+    attempts = sum((database.get_attempts(n) for n in rows), [])
+    (stopped,) = [a for a in attempts if a["problem"]]
+    assert stopped["robot"] == "robot-1"
+    assert stopped["problem"] == "DRIVING: robot stopped"
+    assert stopped["delivered"] == "no"
+    assert "robot-1" not in {row["robot"] for row in rows.values()}
+
+
+def test_robot_that_stops_before_driving_does_not_deliver(database):
+    database.add_order(1, 5, "A")
+
+    def stop_after_taking(manager):
+        robot = manager.robots[0]
+        take = manager._take_order
+
+        async def take_then_stop(some_robot):
+            job = await take(some_robot)
+            if some_robot is robot and job is not None:
+                robot.stop()
+            return job
+
+        manager._take_order = take_then_stop
+
+    row = run_fleet(
+        database, {"A": fast_station()}, robot_count=1,
+        prepare=stop_after_taking,
+    )[1]
+    assert (row["status"], row["delivered"]) == ("NEW", "no")
+
+
+@pytest.mark.parametrize("moment", ["during transfer", "after done"])
+def test_robot_that_stops_while_docked(database, moment):
+    """The station blocks. An operator resets it, and work goes on."""
+    database.add_order(1, 5, "A")
+    database.add_order(2, 5, "A")
+    really_delivered = []
+    managers = []
+    was_reset = asyncio.Event()
+
+    class WatchedStation(Station):
+        async def _report_done(self):
+            really_delivered.append(await self._get(3, reg.HR_ORDER_ID))
+            if moment == "after done" and really_delivered == [1]:
+                managers[0].robots[0].stop()
+            await super()._report_done()
+
+    station = WatchedStation(
+        port=0,
+        transfer_time=0.6 if moment == "during transfer" else 0.03,
+        heartbeat_timeout=0.4,
+    )
+
+    async def trouble():
+        if moment == "during transfer":
+            await wait_until(station._is_docked)
+            await asyncio.sleep(0.05)
+            managers[0].robots[0].stop()
+        await wait_until(lambda: station._get(2, reg.DI_FAULT))
+        station.transfer_time = 0.03
+        station.press_reset()
+        await wait_until(lambda: station._get(2, reg.DI_READY))
+        was_reset.set()
+
+    def only_robot_1_starts(manager):
+        """Robot 2 gets no order until the operator has reset the station."""
+        managers.append(manager)
+        take = manager._take_order
+
+        async def take_in_turn(robot):
+            if robot is manager.robots[1] and not was_reset.is_set():
+                return None
+            return await take(robot)
+
+        manager._take_order = take_in_turn
+
+    rows = run_fleet(
+        database,
+        {"A": station},
+        robot_count=2,
+        prepare=only_robot_1_starts,
+        trouble=trouble,
+    )
+    assert sorted(really_delivered) == [1, 2]
+    assert {row["status"] for row in rows.values()} == {"COMPLETE"}
+    first = database.get_attempts(1)[0]
+    assert first["robot"] == "robot-1"
+    assert first["problem"].endswith("robot stopped")
+    expected = "no" if moment == "during transfer" else "yes"
+    assert first["delivered"] == expected
+
+
+def test_orders_wait_if_every_robot_has_stopped(database):
+    for order_id in (1, 2, 3, 4):
+        database.add_order(order_id, 5, "A")
+
+    def stop_all(manager):
+        for robot in manager.robots:
+            robot.stop()
+
+    rows = run_fleet(database, {"A": fast_station()}, prepare=stop_all)
+    assert {row["status"] for row in rows.values()} == {"NEW"}
+
+
+def test_broken_station_does_not_use_up_all_the_orders(database):
+    """Its orders wait as NEW, and the other station keeps working."""
+    for order_id in range(1, 21):
+        database.add_order(order_id, 5, "AB"[order_id % 2])
+
+    async def break_station_b():
+        await stations["B"].stop()
+
+    stations = {"A": fast_station(), "B": fast_station()}
+    rows = run_fleet(database, stations, trouble=break_station_b)
+    a_rows = [row for row in rows.values() if row["station"] == "A"]
+    b_rows = [row for row in rows.values() if row["station"] == "B"]
+    assert {row["status"] for row in a_rows} == {"COMPLETE"}
+    assert {row["status"] for row in b_rows} == {"NEW"}
+    # 3 failures cause the pause. 2 more robots may be on their way.
+    wasted = sum(len(database.get_attempts(row["order_id"])) for row in b_rows)
+    assert 3 <= wasted <= 5
+
+
+def test_repaired_station_gets_its_orders_again(database):
+    for order_id in range(1, 9):
+        database.add_order(order_id, 5, "A")
+    station = fast_station()
+
+    async def break_and_repair():
+        await station.stop()
+        while sum(len(database.get_attempts(n)) for n in range(1, 9)) < 3:
+            await asyncio.sleep(0.01)
+        await station.start()
+        await asyncio.sleep(60)
+
+    rows = run_fleet(database, {"A": station}, trouble=break_and_repair)
+    assert {row["status"] for row in rows.values()} == {"COMPLETE"}

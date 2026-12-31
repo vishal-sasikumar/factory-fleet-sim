@@ -1,7 +1,9 @@
 """The mock MES: a SQLite database of orders and their results."""
 
 import fcntl
+import json
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing, contextmanager
 from dataclasses import astuple
 from datetime import UTC, datetime
@@ -144,7 +146,9 @@ class Database:
                 (order_id, quantity, station, MAX_ATTEMPTS, utc_now()),
             )
 
-    def take_next_order(self, robot: str) -> tuple[Order, str] | None:
+    def take_next_order(
+        self, robot: str, skip_stations: Sequence[str] = ()
+    ) -> tuple[Order, str] | None:
         """Assign the oldest NEW order to a robot.
 
         Return the order and its station, or None if nothing is waiting.
@@ -155,7 +159,10 @@ class Database:
             row = connection.execute(
                 "SELECT order_id, quantity, station, attempts_left"
                 " FROM orders"
-                " WHERE status = 'NEW' ORDER BY queue_no LIMIT 1"
+                " WHERE status = 'NEW' AND station NOT IN"
+                " (SELECT value FROM json_each(?))"
+                " ORDER BY queue_no LIMIT 1",
+                (json.dumps(list(skip_stations)),),
             ).fetchone()
             if row is None:
                 return None
@@ -172,6 +179,16 @@ class Database:
         )
         order.assign()
         return order, row["station"]
+
+    def count_waiting(self, skip_stations: Sequence[str] = ()) -> int:
+        """Count the NEW orders for all but the skipped stations."""
+        rows = self._read(
+            "SELECT COUNT(*) AS waiting FROM orders"
+            " WHERE status = 'NEW' AND station NOT IN"
+            " (SELECT value FROM json_each(?))",
+            (json.dumps(list(skip_stations)),),
+        )
+        return rows[0]["waiting"]
 
     def save_docking(self, order_id: int, memory: StationMemory) -> None:
         """Save delivered = 'unknown' and the station's memory.

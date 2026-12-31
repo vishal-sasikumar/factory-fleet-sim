@@ -26,11 +26,13 @@ FLEET_PROGRAM = """
 import asyncio, sys
 from fleet_sim.database import Database
 from fleet_sim.docks import Dock
+from fleet_sim.handoff import TimeLimits
 from fleet_sim.manager import FleetManager
 
 path, *ports = sys.argv[1:]
 docks = [Dock(name, int(port)) for name, port in zip("AB", ports)]
-fleet = FleetManager(Database(path), docks, robot_count=3, drive_time=0.02)
+limits = TimeLimits(pause=0.1)
+fleet = FleetManager(Database(path), docks, 3, 0.02, limits)
 asyncio.run(fleet.run_all())
 """
 
@@ -259,10 +261,10 @@ def test_killing_the_program_again_and_again(database, seed):
     assert len(arrived) == len(set(arrived)), "delivered twice!"
     recovered = 0
     for order_id, row in rows_by_id(database).items():
-        assert row["status"] in ("COMPLETE", "HELD", "FAILED")
+        assert row["status"] != "ASSIGNED"
         if row["status"] == "COMPLETE":
             assert order_id in arrived
-        if row["status"] == "FAILED":
+        if row["status"] in ("NEW", "FAILED"):
             assert order_id not in arrived
         recovered += any(
             attempt["problem"] and attempt["problem"].startswith("RECOVERY")

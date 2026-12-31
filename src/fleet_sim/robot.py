@@ -23,6 +23,14 @@ class HandoffError(Exception):
     """A stage failed. The message says why."""
 
 
+class RobotStopped(Exception):
+    """The robot lost its power in the middle of a delivery."""
+
+    def __init__(self, handoff: Handoff) -> None:
+        super().__init__("robot stopped")
+        self.handoff = handoff
+
+
 class Robot:
     def __init__(
         self,
@@ -36,8 +44,19 @@ class Robot:
         self.limits = limits
         # The most robots that could be in front of this one at a station.
         self.robots_ahead = robots_ahead
+        self.powered = True
+        self._delivery: asyncio.Task | None = None
         self._beat = random.randrange(65536)
         self._last_beat_time = 0.0
+
+    def stop(self) -> None:
+        """Simulate a robot that loses its power, for good.
+
+        It cannot undock or say goodbye. It just goes silent.
+        """
+        self.powered = False
+        if self._delivery is not None:
+            self._delivery.cancel()
 
     async def deliver(
         self,
@@ -50,9 +69,25 @@ class Robot:
 
         save_docking is called just before docking, to save delivered =
         "unknown" and the station's memory. If it fails, the robot
-        does not dock.
+        does not dock. Raise RobotStopped if the robot stops.
         """
         handoff = Handoff(order_id, quantity)
+        if not self.powered:
+            raise RobotStopped(handoff)
+        self._delivery = asyncio.create_task(
+            self._deliver(handoff, dock, save_docking)
+        )
+        try:
+            await self._delivery
+        except asyncio.CancelledError:
+            if self.powered:
+                raise  # the whole program is stopping
+            raise RobotStopped(handoff) from None
+        finally:
+            self._delivery = None
+        return handoff
+
+    async def _deliver(self, handoff, dock, save_docking) -> None:
         await asyncio.sleep(self.drive_time)  # simulated driving
 
         handoff.move_to(Stage.WAIT_TURN)
@@ -62,14 +97,13 @@ class Robot:
         except TimeoutError:
             handoff.record_failure("time limit reached, waiting for a turn")
             handoff.finish()
-            return handoff
+            return
 
         try:
             await self._visit(dock, handoff, save_docking)
         finally:
             # Always give the key back, but only after undocking has ended.
             dock.key.release()
-        return handoff
 
     async def _visit(self, dock, handoff: Handoff, save_docking) -> None:
         client = AsyncModbusTcpClient(
@@ -82,7 +116,7 @@ class Robot:
         try:
             await self._run_stages(client, handoff, save_docking)
         finally:
-            if handoff.stage in (
+            if self.powered and handoff.stage in (
                 Stage.DOCKED, Stage.TRANSFER, Stage.UNDOCKING
             ):
                 # The program was stopped halfway. Try once to undock.

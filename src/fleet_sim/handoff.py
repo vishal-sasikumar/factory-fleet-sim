@@ -82,6 +82,7 @@ class TimeLimits:
     request: float = 0.3
     save: float = 3.0  # saving to the database before docking
     spare: float = 1.0  # extra time added to WAIT_TURN
+    pause: float = 10.0  # before checking a failing station again
     recover: float = 5.0  # must be longer than the heartbeat timeout
 
     def __post_init__(self) -> None:

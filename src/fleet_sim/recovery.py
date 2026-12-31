@@ -28,7 +28,7 @@ async def recover_orders(
             problem = "RECOVERY: the program stopped while docked"
             memory_after = None
             if station in docks:
-                memory_after = await _ask_station(docks[station], limits)
+                memory_after = await ask_station(docks[station], limits)
             delivered = settle(
                 order.order_id, order.quantity, memory_before, memory_after
             )
@@ -37,7 +37,25 @@ async def recover_orders(
     return [order.order_id for order, _, _ in unfinished]
 
 
-async def _ask_station(dock: Dock, limits: TimeLimits) -> StationMemory | None:
+async def station_is_ready(dock: Dock, limits: TimeLimits) -> bool:
+    """Look at a station without sending an order to it."""
+    client = AsyncModbusTcpClient(
+        dock.host, port=dock.port, timeout=limits.request, retries=0
+    )
+    try:
+        if not await client.connect():
+            return False
+        bits = await client.read_discrete_inputs(
+            reg.DI_READY, device_id=reg.DEVICE_ID
+        )
+        return not bits.isError() and bits.bits[0]
+    except ModbusException:
+        return False
+    finally:
+        client.close()
+
+
+async def ask_station(dock: Dock, limits: TimeLimits) -> StationMemory | None:
     """Read the station's memory, or return None if we cannot be sure."""
     client = AsyncModbusTcpClient(
         dock.host, port=dock.port, timeout=limits.request, retries=0
