@@ -4,7 +4,7 @@ Simulated robots deliver parts to simulated PLC stations over Modbus TCP. The
 orders and results live in a SQL database that acts as a small mock MES.
 Everything here is simulated. There are no real robots or PLCs.
 
-**Status:** steps 1 to 4 of 6 are done.
+**Status:** steps 1 to 4 of 6 are done, and the C++ driver from step 5.
 
 ## How it works
 
@@ -23,7 +23,7 @@ Each delivery goes through these stages:
 
 | Stage | The robot waits for | Limit |
 |---|---|---|
-| WAIT_TURN | the station's key | 40.6 s with 3 robots |
+| WAIT_TURN | the station's key | 43 s with 3 robots |
 | WAIT_READY | "ready" on and "done" off | 5 s |
 | DOCKED | "ready" off, so the station has started | 1 s |
 | TRANSFER | "done" on, then it checks the count and order ID | 5 s |
@@ -88,6 +88,31 @@ program at random moments and check that no simulated order is delivered twice.
   Then it is checked without an order, and only one order is risked at first.
 - After 3 failed checks, the station is given up. Its orders wait as NEW for the
   next run.
+
+## The C++ driver
+
+The handoff can be done by a separate C++17 program. It builds the Modbus TCP
+messages itself, without a library. Python and C++ talk in lines of text:
+
+    C++:    READY 77 3 9 5     may I dock? (the station's memory)
+    Python: DOCK               sent only after `unknown` is saved
+    C++:    STAGE DOCKED ...   where it is
+    C++:    END                it has undocked
+
+- Without DOCK, the driver leaves without docking.
+- If the driver crashes or hangs, Python makes sure it is gone and asks the
+  station what happened.
+- If the Python program is killed, the driver undocks by itself.
+- Most fault tests run with both drivers.
+
+Build and test it (needs CMake, a C++17 compiler and GoogleTest):
+
+    cmake -S cpp -B cpp/build -DSANITIZE=ON
+    cmake --build cpp/build
+    ctest --test-dir cpp/build
+    PYTHONPATH=src python -m fleet_sim --driver cpp
+
+`SANITIZE` adds checks for memory errors. Leave it out for a faster program.
 
 ## Operator commands
 

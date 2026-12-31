@@ -1,9 +1,12 @@
 """Tests for sharing one station between robots."""
 
 import asyncio
+import functools
+import sys
 
 import pytest
 
+from fleet_sim.cpp_robot import CppRobot
 from fleet_sim.docks import Dock
 from fleet_sim.handoff import Delivered, Stage, TimeLimits
 from fleet_sim.robot import Robot
@@ -19,6 +22,14 @@ LIMITS = TimeLimits(
     save=0.2,
     spare=0.1,
 )
+
+
+@pytest.fixture(autouse=True)
+def use_driver(driver, monkeypatch):
+    """Run every test here with the Python and the C++ driver."""
+    if driver is not None:
+        robot = functools.partial(CppRobot, driver=driver)
+        monkeypatch.setattr(sys.modules[__name__], "Robot", robot)
 
 
 async def nothing_to_save(memory):
@@ -136,7 +147,8 @@ def test_save_happens_before_docked_is_sent():
     seen = []
 
     async def scenario():
-        async with Station(port=0, transfer_time=0.02) as station:
+        # Slow, so a robot that docked too early is still there.
+        async with Station(port=0, transfer_time=0.3) as station:
 
             async def save_docking(memory):
                 await asyncio.sleep(0.05)  # time for a wrong "docked"

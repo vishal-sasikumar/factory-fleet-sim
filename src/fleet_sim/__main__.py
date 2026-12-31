@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from pathlib import Path
 
+from fleet_sim.cpp_robot import DRIVER
 from fleet_sim.database import Database
 from fleet_sim.docks import Dock
 from fleet_sim.manager import MAX_ROBOTS, FleetManager
@@ -40,19 +41,24 @@ def print_results(database: Database) -> None:
             print(f"       reason: {row['failure_reason']}")
 
 
-async def main(robot_count: int, bad_station: bool) -> None:
+async def main(
+    robot_count: int, bad_station: bool, cpp_driver: Path | None
+) -> None:
     DEMO_FILE.unlink(missing_ok=True)
     database = Database(str(DEMO_FILE))
     for order_id, quantity, station in DEMO_ORDERS:
         database.add_order(order_id, quantity, station)
 
+    driver = "C++" if cpp_driver else "Python"
     print(f"[simulated] {robot_count} robot(s), 2 stations, "
-          f"{len(DEMO_ORDERS)} orders")
+          f"{len(DEMO_ORDERS)} orders, {driver} driver")
     count_error = -1 if bad_station else 0
     station_b = Station(port=0, count_error=count_error)
     async with Station(port=0) as a, station_b as b:
         docks = [Dock("A", a.port), Dock("B", b.port)]
-        await FleetManager(database, docks, robot_count).run_all()
+        await FleetManager(
+            database, docks, robot_count, cpp_driver=cpp_driver
+        ).run_all()
     print_results(database)
 
 
@@ -70,5 +76,20 @@ if __name__ == "__main__":
         action="store_true",
         help="make station B count one part too few",
     )
+    parser.add_argument(
+        "--driver",
+        choices=("python", "cpp"),
+        default="python",
+        help="which driver talks to the stations",
+    )
     options = parser.parse_args()
-    asyncio.run(main(options.robots, options.bad_station))
+    use_cpp = options.driver == "cpp"
+    if use_cpp and not DRIVER.exists():
+        parser.error("build the C++ driver first, see the README")
+    asyncio.run(
+        main(
+            options.robots,
+            options.bad_station,
+            DRIVER if use_cpp else None,
+        )
+    )

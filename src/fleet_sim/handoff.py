@@ -99,12 +99,12 @@ class TimeLimits:
     def longest_visit(self) -> float:
         """The longest one robot can keep a station to itself.
 
-        Each of the 4 stages can run over by up to 4 requests.
+        Each of the 4 stages can run over by up to 5 requests.
         """
         stages = (
             self.wait_ready + self.docked + self.transfer + self.undocking
         )
-        return stages + 16 * self.request + self.save
+        return stages + 20 * self.request + self.save
 
     def wait_turn(self, robots_ahead: int) -> float:
         """Long enough even if every robot ahead is very slow."""

@@ -29,10 +29,12 @@ from fleet_sim.docks import Dock
 from fleet_sim.handoff import TimeLimits
 from fleet_sim.manager import FleetManager
 
-path, *ports = sys.argv[1:]
+from pathlib import Path
+path, driver, *ports = sys.argv[1:]
+driver = None if driver == "python" else Path(driver)
 docks = [Dock(name, int(port)) for name, port in zip("AB", ports)]
 limits = TimeLimits(pause=0.1)
-fleet = FleetManager(Database(path), docks, 3, 0.02, limits)
+fleet = FleetManager(Database(path), docks, 3, 0.02, limits, driver)
 asyncio.run(fleet.run_all())
 """
 
@@ -56,12 +58,19 @@ def database(tmp_path):
     return Database(str(tmp_path / "test.db"))
 
 
+@pytest.fixture(autouse=True)
+def use_driver(driver, monkeypatch):
+    """Run every test here with the Python and the C++ driver."""
+    monkeypatch.setenv("TEST_DRIVER", str(driver or "python"))
+
+
 async def start_fleet(database, *stations):
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-c",
         FLEET_PROGRAM,
         database.path,
+        os.environ["TEST_DRIVER"],
         *(str(station.port) for station in stations),
         env={**os.environ, "PYTHONPATH": SOURCE},
     )
@@ -80,9 +89,13 @@ async def kill(program):
     await program.wait()
 
 
-async def press_reset_when_blocked(station):
-    await wait_until(lambda: station._get(2, reg.DI_FAULT))
-    station.press_reset()
+async def wait_until_free(station):
+    """The C++ driver outlives the fleet program and undocks by
+    itself. With the Python driver, an operator must reset.
+    """
+    if os.environ["TEST_DRIVER"] == "python":
+        await wait_until(lambda: station._get(2, reg.DI_FAULT))
+        station.press_reset()
     await wait_until(lambda: station._get(2, reg.DI_READY))
 
 
@@ -103,7 +116,8 @@ def test_killed_during_a_transfer(database):
             assert (row["status"], row["delivered"]) == (
                 "ASSIGNED", "unknown"
             )
-            await press_reset_when_blocked(station)
+            await wait_until_free(station)
+            assert not await station._get(2, reg.DI_FAULT)
             assert station.really_delivered == []
 
             program = await start_fleet(database, station)

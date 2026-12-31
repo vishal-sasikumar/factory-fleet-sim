@@ -1,7 +1,9 @@
 """Tests for the robot, against a real simulated station over TCP."""
 
 import asyncio
+import functools
 import socket
+import sys
 import time
 
 import pytest
@@ -9,6 +11,7 @@ from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ModbusIOException
 
 from fleet_sim import registers as reg
+from fleet_sim.cpp_robot import CppRobot
 from fleet_sim.docks import Dock
 from fleet_sim.handoff import Delivered, Stage, TimeLimits
 from fleet_sim.robot import Robot
@@ -18,6 +21,14 @@ from fleet_sim.station import Station
 LIMITS = TimeLimits(
     wait_ready=0.3, docked=0.3, transfer=0.4, undocking=0.3, request=0.1
 )
+
+
+@pytest.fixture(autouse=True)
+def use_driver(driver, monkeypatch):
+    """Run every test here with the Python and the C++ driver."""
+    if driver is not None:
+        robot = functools.partial(CppRobot, driver=driver)
+        monkeypatch.setattr(sys.modules[__name__], "Robot", robot)
 
 
 class WrongIdStation(Station):
@@ -142,14 +153,14 @@ def test_order_is_written_before_docked(monkeypatch, docked_writes):
             StuckBitStation,
             {"stuck": (reg.DI_DONE, False)},
             "UNDOCKING: time limit reached, "
-            "waiting for done off and ready on",
+            "waiting for ready on and done off",
             Delivered.YES,
         ),
         (
             StuckBitStation,
             {"stuck": (reg.DI_READY, True)},
             "UNDOCKING: time limit reached, "
-            "waiting for done off and ready on",
+            "waiting for ready on and done off",
             Delivered.YES,
         ),
     ],
@@ -260,7 +271,7 @@ def test_station_not_running():
     started = time.monotonic()
     handoff = asyncio.run(deliver_to(port))
     assert time.monotonic() - started < 1
-    assert handoff.failure_reason == (
+    assert handoff.failure_reason.startswith(
         "WAIT_READY: could not connect to station"
     )
     assert handoff.delivered is Delivered.NO

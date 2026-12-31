@@ -23,12 +23,19 @@ class HandoffError(Exception):
     """A stage failed. The message says why."""
 
 
-class RobotStopped(Exception):
+class HandoffLost(Exception):
+    """Nobody can tell how the handoff ended. Ask the station."""
+
+    def __init__(self, problem: str, handoff: Handoff) -> None:
+        super().__init__(problem)
+        self.handoff = handoff
+
+
+class RobotStopped(HandoffLost):
     """The robot lost its power in the middle of a delivery."""
 
     def __init__(self, handoff: Handoff) -> None:
-        super().__init__("robot stopped")
-        self.handoff = handoff
+        super().__init__("robot stopped", handoff)
 
 
 class Robot:
@@ -201,7 +208,7 @@ class Robot:
                         f"could not clear docked: {error}"
                     ) from error
             await asyncio.sleep(POLL_TIME)
-        await self._wait_for(client, handoff, done=False, ready=True)
+        await self._wait_for(client, handoff, ready=True, done=False)
         if handoff.should_ask_station:
             handoff.record_memory(await self._read_memory(client))
 

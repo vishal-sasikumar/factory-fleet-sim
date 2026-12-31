@@ -2,7 +2,9 @@
 
 import asyncio
 import time
+from pathlib import Path
 
+from fleet_sim.cpp_robot import CppRobot
 from fleet_sim.database import Database
 from fleet_sim.docks import Dock
 from fleet_sim.handoff import (
@@ -16,7 +18,7 @@ from fleet_sim.handoff import (
 from fleet_sim.health import Health, StationHealth
 from fleet_sim.orders import Order
 from fleet_sim.recovery import ask_station, recover_orders, station_is_ready
-from fleet_sim.robot import Robot, RobotStopped
+from fleet_sim.robot import HandoffLost, Robot
 
 MAX_ROBOTS = 5
 IDLE_TIME = 0.05  # seconds a free robot waits before it looks again
@@ -30,6 +32,7 @@ class FleetManager:
         robot_count: int = 3,
         drive_time: float = 0.5,
         limits: TimeLimits = TimeLimits(),
+        cpp_driver: Path | None = None,  # None: use Python
     ) -> None:
         if type(robot_count) is not int or not 1 <= robot_count <= MAX_ROBOTS:
             raise ValueError(
@@ -42,13 +45,15 @@ class FleetManager:
         self.health = {
             dock.name: StationHealth(limits.pause) for dock in docks
         }
-        self.robots = [
-            Robot(
-                f"robot-{number}",
-                drive_time=drive_time,
-                limits=limits,
-                robots_ahead=robot_count - 1,
-            )
+        settings = {
+            "drive_time": drive_time,
+            "limits": limits,
+            "robots_ahead": robot_count - 1,
+        }
+        self.robots: list[Robot] = [
+            Robot(f"robot-{number}", **settings)
+            if cpp_driver is None
+            else CppRobot(f"robot-{number}", driver=cpp_driver, **settings)
             for number in range(1, robot_count + 1)
         ]
         self._busy_robots = 0
@@ -155,9 +160,10 @@ class FleetManager:
             handoff = await robot.deliver(
                 order.order_id, order.quantity, dock, save_docking
             )
-        except RobotStopped as stopped:
-            handoff = stopped.handoff
-            await self._settle_stopped_robot(handoff, dock)
+        except HandoffLost as lost:
+            handoff = lost.handoff
+            handoff.record_failure(str(lost))
+            await self._settle_lost_handoff(handoff, dock)
         else:
             self._update_health(station, handoff)
         order.end_attempt(handoff.delivered, handoff.failure_reason)
@@ -168,9 +174,8 @@ class FleetManager:
             stage_durations(handoff),
         )
 
-    async def _settle_stopped_robot(self, handoff: Handoff, dock: Dock):
+    async def _settle_lost_handoff(self, handoff: Handoff, dock: Dock):
         """The robot cannot tell us what happened, so ask the station."""
-        handoff.record_failure("robot stopped")
         if handoff.should_ask_station:
             handoff.delivered = settle(
                 handoff.order_id,

@@ -1,9 +1,11 @@
 """End-to-end tests: database -> fleet manager -> robots -> stations."""
 
 import asyncio
+import functools
 import random
 import socket
 import sqlite3
+import sys
 from contextlib import AsyncExitStack, suppress
 
 import pytest
@@ -28,6 +30,13 @@ LIMITS = TimeLimits(
 ALL_STAGES = [
     "DRIVING", "WAIT_TURN", "WAIT_READY", "DOCKED", "TRANSFER", "UNDOCKING"
 ]
+
+
+@pytest.fixture(autouse=True)
+def use_driver(driver, monkeypatch):
+    """Run every test here with the Python and the C++ driver."""
+    fleet = functools.partial(FleetManager, cpp_driver=driver)
+    monkeypatch.setattr(sys.modules[__name__], "FleetManager", fleet)
 
 
 @pytest.fixture
@@ -126,7 +135,9 @@ def test_station_that_is_switched_off(database):
 
     row = run_fleet(database, {}, prepare=add_missing_station)[1]
     assert (row["status"], row["delivered"]) == ("FAILED", "no")
-    assert row["failure_reason"] == "WAIT_READY: could not connect to station"
+    assert row["failure_reason"].startswith(
+        "WAIT_READY: could not connect to station"
+    )
 
 
 def test_unknown_station_fails_the_order(database):
