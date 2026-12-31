@@ -1,6 +1,7 @@
 """Tests for the simulated station, over a real local TCP connection."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 
 import pytest
@@ -244,3 +245,32 @@ def test_memory_survives_a_reset_but_not_a_restart():
             assert new_boot_id != boot_id and rest == [0, 0, 0]
 
     asyncio.run(scenario())
+
+
+def test_station_writes_down_every_completed_transfer(tmp_path):
+    log = tmp_path / "station.log"
+
+    async def scenario():
+        async with running_station(
+            transfer_time=0.2, transfer_log=log
+        ) as (station, client):
+            # A robot that leaves early delivers nothing.
+            await dock(client, order_id=6, quantity=10)
+            await wait_for_state(client, BUSY)
+            await undock(client)
+            await wait_for_state(client, IDLE)
+            assert not log.exists()
+            # The same order twice must show up as two deliveries.
+            for _ in range(2):
+                await dock(client, order_id=7, quantity=10)
+                await wait_for_state(client, (False, True, 10, 7))
+                await undock(client)
+                await wait_for_state(client, IDLE)
+
+    asyncio.run(scenario())
+    entries = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [(e["order_id"], e["quantity"]) for e in entries] == [
+        (7, 10), (7, 10)
+    ]
+    # The measured time of a 0.2 s transfer.
+    assert all(0.2 <= entry["seconds"] < 0.4 for entry in entries)

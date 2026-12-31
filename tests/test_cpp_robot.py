@@ -127,7 +127,14 @@ def test_killed_driver_never_delivers_twice(database, moment, first_try):
     attempts = database.get_attempts(1)
     assert attempts[0]["delivered"] == first_try
     assert "driver stopped" in attempts[0]["problem"]
-    assert len(attempts) == (1 if first_try == "yes" else 2)
+    # A fast retry may find the station still blocked. That is safe: it
+    # does not dock, and tries again. Only count the other retries.
+    real_retries = [
+        attempt["problem"]
+        for attempt in attempts[1:]
+        if "station is blocked" not in (attempt["problem"] or "")
+    ]
+    assert real_retries == ([] if first_try == "yes" else [None])
 
 
 def test_stuck_driver_is_killed(database):

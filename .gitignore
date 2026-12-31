@@ -26,3 +26,6 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+# Trial runs of the benchmark
+results/trial/

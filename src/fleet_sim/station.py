@@ -1,9 +1,11 @@
 """A simulated PLC station: a Modbus TCP server that receives parts."""
 
 import asyncio
+import json
 import random
 import time
 from contextlib import suppress
+from pathlib import Path
 
 from pymodbus.server import ModbusTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
@@ -43,6 +45,7 @@ class Station:
         heartbeat_timeout: float = 2.0,
         count_error: int = 0,
         never_done: bool = False,
+        transfer_log: Path | None = None,
     ) -> None:
         self.host = host
         self.port = port  # 0 means "pick any free port"
@@ -50,6 +53,10 @@ class Station:
         self.heartbeat_timeout = heartbeat_timeout
         self.count_error = count_error
         self.never_done = never_done
+        # The station's own list of the parts it received. The robots never
+        # see it. It is only used to check them.
+        self.transfer_log = transfer_log
+        self._transfer_started = 0.0
         self._completed_count = 0
         self._last_beat = 0
         self._last_beat_time = 0.0
@@ -124,7 +131,8 @@ class Station:
                 return False
             await asyncio.sleep(SCAN_TIME)
 
-        end = time.monotonic() + self.transfer_time
+        self._transfer_started = time.monotonic()
+        end = self._transfer_started + self.transfer_time
         while self.never_done or time.monotonic() < end:
             if not await self._is_docked():
                 return False
@@ -136,6 +144,7 @@ class Station:
         order_id = await self._get(HOLDING_REGISTERS, reg.HR_ORDER_ID)
         quantity = await self._get(HOLDING_REGISTERS, reg.HR_QUANTITY)
         received = quantity + self.count_error
+        self._write_log(order_id, received)
         # Update the memory in one write, so it is never half finished.
         self._completed_count = (self._completed_count + 1) % 65536
         await self._set_registers(
@@ -145,6 +154,17 @@ class Station:
         await self._set_register(reg.IR_COMPLETED_ORDER_ID, order_id)
         # Set "done" last, so the robot never sees it with old results.
         await self._set_bit(reg.DI_DONE, True)
+
+    def _write_log(self, order_id: int, quantity: int) -> None:
+        if self.transfer_log is None:
+            return
+        entry = {
+            "order_id": order_id,
+            "quantity": quantity,
+            "seconds": time.monotonic() - self._transfer_started,
+        }
+        with self.transfer_log.open("a") as file:
+            file.write(json.dumps(entry) + "\n")
 
     async def _reset(self) -> None:
         # Clear "done" first, and set "ready" only when all else is clear.
