@@ -4,8 +4,7 @@ Simulated robots deliver parts to simulated PLC stations over Modbus TCP. The
 orders and results live in a SQL database that acts as a small mock MES.
 Everything here is simulated. There are no real robots or PLCs.
 
-**Status:** steps 1 to 4 of 6 are done. Step 5 has the C++ driver, CI and Docker so
-far.
+**Status:** steps 1 to 5 of 6 are done.
 
 ## How it works
 
@@ -150,7 +149,8 @@ are saved in `demo.db`, which is made new on every run.
 
 ## Run it with Docker
 
-This starts two stations and a fleet that waits for orders:
+This starts two stations, a fleet that waits for orders, and the dashboard on
+http://localhost:8080:
 
     docker compose up --build --detach
     docker compose exec fleet python -m fleet_sim.operator_cli \
@@ -168,6 +168,17 @@ This starts two stations and a fleet that waits for orders:
 `docker/smoke_test.sh` starts everything, stops it while the robots work, and
 checks that no order is cut off or lost.
 
+## Dashboard
+
+A web page that shows the orders, the held orders and recent problems. To see
+the results of the demo without Docker:
+
+    PYTHONPATH=src python -m fleet_sim.dashboard --db demo.db
+
+It is read-only: it opens the database read-only and has no buttons. Operator
+actions stay in the terminal. It has no login, so it only listens on this
+computer.
+
 ## Test it
 
     python -m pytest
@@ -182,5 +193,5 @@ If ROS 2 is loaded in your terminal, run `unset PYTHONPATH` first.
 - [x] 2. Safe handoff with a timeout for each stage
 - [x] 3. Several robots, an order queue and a SQL mock MES
 - [x] 4. Faults and recovery
-- [ ] 5. C++17 station driver, web dashboard, Docker and CI
+- [x] 5. C++17 station driver, web dashboard, Docker and CI
 - [ ] 6. Benchmark with measured, simulated results

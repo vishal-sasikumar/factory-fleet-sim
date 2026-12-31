@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-export FLEET_NAME=fleet-smoke-test-fleet  # may run next to the real one
+# With these, it may run next to the real one.
+export FLEET_NAME=fleet-smoke-test-fleet DASHBOARD_PORT=18080
 compose() { docker compose --project-name fleet-smoke-test "$@"; }
 trap 'compose down --volumes > /dev/null 2>&1' EXIT
 
@@ -39,6 +40,10 @@ for id in 1 2 3 4; do
   operator add-order "$id" 5 "$([ $((id % 2)) = 1 ] && echo A || echo B)"
 done
 wait_for_complete 4
+curl --silent --fail --retry 10 --retry-all-errors \
+  "http://127.0.0.1:$DASHBOARD_PORT/api/status" |
+  grep --quiet '"COMPLETE": 4' ||
+  { echo "FAILED: the dashboard shows something else"; exit 1; }
 
 echo "3. Add 20 more, then stop everything while the robots work"
 compose exec -T fleet python -c "

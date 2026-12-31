@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Factory fleet (simulated)</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Factory fleet</h1>
+    <span class="simulated">Simulated. No real robots.</span>
+    <p id="connection" role="status">Loading</p>
+  </header>
+  <main>
+    <section aria-label="Orders by status">
+      <dl id="counts"></dl>
+    </section>
+    <section id="held-section" hidden>
+      <h2>Needs an operator</h2>
+      <p>Nobody is sure if these parts arrived. Check, then answer in the
+        terminal with <code>delivered</code> or <code>not-delivered</code>.</p>
+      <div class="scroll"><table id="held"></table></div>
+    </section>
+    <section>
+      <h2>Stations</h2>
+      <div class="scroll"><table id="stations"></table></div>
+    </section>
+    <section>
+      <h2>Latest orders</h2>
+      <div class="scroll"><table id="orders"></table></div>
+    </section>
+    <section>
+      <h2>Recent problems</h2>
+      <div class="scroll"><table id="problems"></table></div>
+    </section>
+  </main>
+</body>
+</html>
