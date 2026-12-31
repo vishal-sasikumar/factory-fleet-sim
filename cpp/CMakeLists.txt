@@ -18,8 +18,16 @@ if(SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(driver_lib src/connection.cpp src/modbus.cpp)
+add_library(driver_lib
+  src/connection.cpp
+  src/handoff.cpp
+  src/line_io.cpp
+  src/modbus.cpp
+)
 target_include_directories(driver_lib PUBLIC src)
+
+add_executable(station_driver src/main.cpp)
+target_link_libraries(station_driver driver_lib)
 
 enable_testing()
 find_package(GTest REQUIRED)
