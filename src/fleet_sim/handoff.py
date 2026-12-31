@@ -1,0 +1,119 @@
+"""The handoff record: stages, time limits, and what happened."""
+
+import time
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Stage(Enum):
+    DRIVING = "DRIVING"
+    WAIT_READY = "WAIT_READY"
+    DOCKED = "DOCKED"
+    TRANSFER = "TRANSFER"
+    UNDOCKING = "UNDOCKING"
+    FINISHED = "FINISHED"
+    FAILED = "FAILED"
+
+
+# For each stage, the stages that may come next. After docking has been
+# attempted, the only way to FAILED is through UNDOCKING.
+ALLOWED_STAGES = {
+    Stage.DRIVING: {Stage.WAIT_READY},
+    Stage.WAIT_READY: {Stage.DOCKED, Stage.FAILED},
+    Stage.DOCKED: {Stage.TRANSFER, Stage.UNDOCKING},
+    Stage.TRANSFER: {Stage.UNDOCKING},
+    Stage.UNDOCKING: {Stage.FINISHED, Stage.FAILED},
+    Stage.FINISHED: set(),
+    Stage.FAILED: set(),
+}
+
+
+class Delivered(Enum):
+    NO = "no"
+    UNKNOWN = "unknown"
+    YES = "yes"
+
+
+@dataclass(frozen=True)
+class TimeLimits:
+    """Seconds allowed for each stage, and for one Modbus request."""
+
+    wait_ready: float = 5.0
+    docked: float = 1.0
+    transfer: float = 5.0
+    undocking: float = 1.0
+    request: float = 0.3
+
+    def __post_init__(self) -> None:
+        shortest = min(
+            self.wait_ready, self.docked, self.transfer, self.undocking
+        )
+        if not 0 < self.request < shortest:
+            raise ValueError(
+                "request limit must be above 0 and below the shortest "
+                f"stage limit ({shortest} s), got {self.request} s"
+            )
+
+    def for_stage(self, stage: Stage) -> float:
+        return {
+            Stage.WAIT_READY: self.wait_ready,
+            Stage.DOCKED: self.docked,
+            Stage.TRANSFER: self.transfer,
+            Stage.UNDOCKING: self.undocking,
+        }[stage]
+
+
+class Handoff:
+    """Tracks one delivery from DRIVING to FINISHED or FAILED."""
+
+    def __init__(self, order_id: int, quantity: int) -> None:
+        self.order_id = order_id  # expected values
+        self.quantity = quantity
+        self.reported_order_id: int | None = None  # from the station
+        self.reported_quantity: int | None = None
+        self.delivered = Delivered.NO
+        self.failure_reason: str | None = None
+        self.stage = Stage.DRIVING
+        # Monotonic time never jumps, even if the computer's clock changes.
+        self.history = [(Stage.DRIVING, time.monotonic())]
+
+    def move_to(self, new_stage: Stage) -> None:
+        if new_stage not in ALLOWED_STAGES[self.stage]:
+            raise ValueError(
+                f"cannot go from {self.stage.value} to {new_stage.value}"
+            )
+        if new_stage is Stage.DOCKED:
+            # The robot enters DOCKED just before it sends "docked". If the
+            # reply gets lost, the station may still have received it.
+            self.delivered = Delivered.UNKNOWN
+        self.stage = new_stage
+        self.history.append((new_stage, time.monotonic()))
+
+    def record_failure(self, reason: str) -> None:
+        """Remember the first failure only. Later ones do not replace it."""
+        if self.failure_reason is None:
+            self.failure_reason = f"{self.stage.value}: {reason}"
+
+    def record_results(self, order_id: int, quantity: int) -> None:
+        """Save what the station reported and compare it with the order."""
+        if self.stage is not Stage.TRANSFER:
+            raise ValueError(f"no results expected in {self.stage.value}")
+        self.reported_order_id = order_id
+        self.reported_quantity = quantity
+        if order_id != self.order_id:
+            self.record_failure(
+                f"wrong order ID: expected {self.order_id}, "
+                f"station reported {order_id}"
+            )
+        elif quantity != self.quantity:
+            self.record_failure(
+                f"wrong count: expected {self.quantity}, "
+                f"station reported {quantity}"
+            )
+        else:
+            self.delivered = Delivered.YES
+
+    def finish(self) -> None:
+        """End as FAILED if anything went wrong, otherwise FINISHED."""
+        failed = self.failure_reason is not None
+        self.move_to(Stage.FAILED if failed else Stage.FINISHED)
