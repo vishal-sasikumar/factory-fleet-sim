@@ -68,6 +68,18 @@ calculated from the others and grows with the number of robots.
 A chaos test cuts connections and restarts stations at random moments. It
 checks that no simulated order is ever delivered twice.
 
+## When the program crashes
+
+The station's memory is saved in the database before docking. When the fleet
+starts again, it settles every unfinished order first:
+
+- Never docked: the order goes back in the queue.
+- Was docked: it asks the station, then the order is COMPLETE, tried again or
+  HELD.
+
+Only one fleet program can use a database at a time. The tests really kill the
+program at random moments and check that no simulated order is delivered twice.
+
 ## Operator commands
 
     PYTHONPATH=src python -m fleet_sim.operator_cli held
@@ -85,8 +97,7 @@ Every operator action is saved in the database.
   this.
 - Robots can wait at a busy station while another station is free. Step 6
   will measure this.
-- Orders that were running when the program stopped are not recovered. Step 4
-  will add this.
+- The fleet program needs Linux or WSL2, because of the file lock it uses.
 - An order that goes back in the queue after the robots have finished waits
   until the fleet runs again.
 

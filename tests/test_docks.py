@@ -21,7 +21,7 @@ LIMITS = TimeLimits(
 )
 
 
-async def nothing_to_save():
+async def nothing_to_save(memory):
     pass
 
 
@@ -107,11 +107,11 @@ def test_wait_turn_limit_covers_every_robot_ahead():
         assert limits.wait_turn(robots_ahead) > worst_case
 
 
-async def save_fails():
+async def save_fails(memory):
     raise OSError("simulated disk problem")
 
 
-async def save_hangs():
+async def save_hangs(memory):
     await asyncio.sleep(60)
 
 
@@ -138,7 +138,7 @@ def test_save_happens_before_docked_is_sent():
     async def scenario():
         async with Station(port=0, transfer_time=0.02) as station:
 
-            async def save_docking():
+            async def save_docking(memory):
                 await asyncio.sleep(0.05)  # time for a wrong "docked"
                 seen.append(await station._is_docked())
 

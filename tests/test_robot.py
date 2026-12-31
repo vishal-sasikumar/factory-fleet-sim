@@ -39,7 +39,7 @@ class StuckBitStation(Station):
             await super()._set_bit(address, value)
 
 
-async def nothing_to_save():
+async def nothing_to_save(memory):
     pass
 
 

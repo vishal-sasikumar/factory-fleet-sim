@@ -46,6 +46,31 @@ class StationMemory:
     last_quantity: int
 
 
+def settle(
+    order_id: int,
+    quantity: int,
+    before: StationMemory | None,
+    after: StationMemory | None,
+) -> Delivered:
+    """Compare the station's memory from before and after.
+
+    Only use this once no transfer can still be running.
+    """
+    if before is None or after is None:
+        return Delivered.UNKNOWN
+    if after.boot_id != before.boot_id:
+        return Delivered.UNKNOWN  # it restarted and forgot
+    if after.completed_count == before.completed_count:
+        return Delivered.NO
+    ours = StationMemory(
+        before.boot_id,
+        (before.completed_count + 1) % 65536,
+        order_id,
+        quantity,
+    )
+    return Delivered.YES if after == ours else Delivered.UNKNOWN
+
+
 @dataclass(frozen=True)
 class TimeLimits:
     """Seconds allowed for each stage, and for one Modbus request."""
@@ -57,6 +82,7 @@ class TimeLimits:
     request: float = 0.3
     save: float = 3.0  # saving to the database before docking
     spare: float = 1.0  # extra time added to WAIT_TURN
+    recover: float = 5.0  # must be longer than the heartbeat timeout
 
     def __post_init__(self) -> None:
         shortest = min(
@@ -160,20 +186,10 @@ class Handoff:
         Only call this once the station has reset, so no transfer
         can still be running.
         """
-        before = self.memory_before
-        if not self.should_ask_station or before is None:
-            return
-        if after.boot_id != before.boot_id:
-            return  # it restarted and forgot, so stay unknown
-        if after.completed_count == before.completed_count:
-            self.delivered = Delivered.NO
-        elif after == StationMemory(
-            before.boot_id,
-            (before.completed_count + 1) % 65536,
-            self.order_id,
-            self.quantity,
-        ):
-            self.delivered = Delivered.YES
+        if self.should_ask_station:
+            self.delivered = settle(
+                self.order_id, self.quantity, self.memory_before, after
+            )
 
     def finish(self) -> None:
         """End as FAILED if anything went wrong, otherwise FINISHED."""

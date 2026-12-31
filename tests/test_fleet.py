@@ -145,7 +145,7 @@ def test_database_says_unknown_while_the_robot_is_docked(database):
 def test_robot_does_not_dock_if_the_database_save_fails(
     database, monkeypatch
 ):
-    def broken_save(order_id):
+    def broken_save(order_id, memory):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(database, "save_docking", broken_save)

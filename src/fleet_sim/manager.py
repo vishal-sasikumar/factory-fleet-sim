@@ -4,8 +4,9 @@ import asyncio
 
 from fleet_sim.database import Database
 from fleet_sim.docks import Dock
-from fleet_sim.handoff import Delivered, Handoff, TimeLimits
+from fleet_sim.handoff import Delivered, Handoff, StationMemory, TimeLimits
 from fleet_sim.orders import Order
+from fleet_sim.recovery import recover_orders
 from fleet_sim.robot import Robot
 
 MAX_ROBOTS = 5
@@ -26,6 +27,7 @@ class FleetManager:
                 f"got {robot_count!r}"
             )
         self.database = database
+        self.limits = limits
         self.docks = {dock.name: dock for dock in docks}
         self.robots = [
             Robot(
@@ -38,15 +40,19 @@ class FleetManager:
         ]
 
     async def run_all(self) -> None:
-        """Run until no NEW orders are left.
+        """Settle old orders, then run until no NEW ones are left.
+
+        Only one program at a time can do this with one database.
 
         If our own code breaks for one robot, the others still finish their
         work first. Then the error is raised, so it is never hidden.
         """
-        results = await asyncio.gather(
-            *(self._work(robot) for robot in self.robots),
-            return_exceptions=True,
-        )
+        with self.database.only_program():
+            await recover_orders(self.database, self.docks, self.limits)
+            results = await asyncio.gather(
+                *(self._work(robot) for robot in self.robots),
+                return_exceptions=True,
+            )
         errors = [result for result in results if result is not None]
         if errors:
             raise BaseExceptionGroup("some robots stopped working", errors)
@@ -73,8 +79,10 @@ class FleetManager:
             )
             return
 
-        async def save_docking() -> None:
-            await asyncio.to_thread(self.database.save_docking, order.order_id)
+        async def save_docking(memory: StationMemory) -> None:
+            await asyncio.to_thread(
+                self.database.save_docking, order.order_id, memory
+            )
 
         handoff = await robot.deliver(
             order.order_id, order.quantity, dock, save_docking

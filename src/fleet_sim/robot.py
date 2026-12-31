@@ -16,7 +16,7 @@ from fleet_sim.handoff import Handoff, Stage, StationMemory, TimeLimits
 POLL_TIME = 0.01  # seconds between reads while waiting
 HEARTBEAT_TIME = 0.2  # seconds between signs of life
 
-SaveDocking = Callable[[], Awaitable[None]]
+SaveDocking = Callable[[StationMemory], Awaitable[None]]
 
 
 class HandoffError(Exception):
@@ -49,7 +49,8 @@ class Robot:
         """Deliver one order and return the record of what happened.
 
         save_docking is called just before docking, to save delivered =
-        "unknown". If it fails, the robot does not dock.
+        "unknown" and the station's memory. If it fails, the robot
+        does not dock.
         """
         handoff = Handoff(order_id, quantity)
         await asyncio.sleep(self.drive_time)  # simulated driving
@@ -93,7 +94,7 @@ class Robot:
         handoff.move_to(Stage.WAIT_READY)
         try:
             await self._prepare(client, handoff)
-            await self._save_before_docking(save_docking)
+            await self._save_before_docking(save_docking, handoff)
             handoff.move_to(Stage.DOCKED)
             await self._dock(client, handoff)
             handoff.move_to(Stage.TRANSFER)
@@ -124,10 +125,12 @@ class Robot:
             )
         )
 
-    async def _save_before_docking(self, save_docking) -> None:
+    async def _save_before_docking(
+        self, save_docking, handoff: Handoff
+    ) -> None:
         try:
             async with asyncio.timeout(self.limits.save):
-                await save_docking()
+                await save_docking(handoff.memory_before)
         except Exception as error:  # whatever went wrong, do not dock
             raise HandoffError(
                 f"could not save before docking: {error!r}"

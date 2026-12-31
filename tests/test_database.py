@@ -9,8 +9,11 @@ from datetime import datetime, timedelta
 import pytest
 
 from fleet_sim.database import Database
-from fleet_sim.handoff import Delivered
+from fleet_sim.handoff import Delivered, StationMemory
 from fleet_sim.orders import OrderStatus
+
+
+MEMORY = StationMemory(77, 3, 9, 5)
 
 
 @pytest.fixture
@@ -77,20 +80,20 @@ def test_docking_is_saved_as_unknown(database):
     database.add_order(1, quantity=5, station="A")
     database.take_next_order("robot-1")
     assert database.get_orders()[0]["delivered"] == "no"
-    database.save_docking(1)
+    database.save_docking(1, MEMORY)
     assert database.get_orders()[0]["delivered"] == "unknown"
 
 
 def test_docking_cannot_be_saved_for_an_unassigned_order(database):
     database.add_order(1, quantity=5, station="A")
     with pytest.raises(ValueError, match="not ASSIGNED"):
-        database.save_docking(1)
+        database.save_docking(1, MEMORY)
 
 
 def test_results_are_still_there_after_reopening(database):
     database.add_order(1, quantity=5, station="B")
     order, station = database.take_next_order("robot-2")
-    database.save_docking(1)
+    database.save_docking(1, MEMORY)
     order.end_attempt(Delivered.YES, None)
     database.save_result(
         order, None, [("DRIVING", 0.5), ("WAIT_TURN", 0.0)]
@@ -214,7 +217,7 @@ def test_busy_database_gives_up_after_the_timeout(database):
 def fail_attempt(database, robot, delivered, problem):
     """Take the next order and end the attempt with a problem."""
     order, _ = database.take_next_order(robot)
-    database.save_docking(order.order_id)
+    database.save_docking(order.order_id, MEMORY)
     order.end_attempt(delivered, problem)
     database.save_result(order, problem, [("DRIVING", 0.1)])
     return order.order_id

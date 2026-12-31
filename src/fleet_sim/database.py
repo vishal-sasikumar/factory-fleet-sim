@@ -1,9 +1,12 @@
 """The mock MES: a SQLite database of orders and their results."""
 
+import fcntl
 import sqlite3
 from contextlib import closing, contextmanager
+from dataclasses import astuple
 from datetime import UTC, datetime
 
+from fleet_sim.handoff import Delivered, StationMemory
 from fleet_sim.orders import MAX_ATTEMPTS, Order, OrderStatus
 
 SCHEMA = """
@@ -25,6 +28,11 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at     TEXT NOT NULL,
     assigned_at    TEXT,
     finished_at    TEXT,
+    -- The station's memory, read just before docking.
+    memory_boot_id       INTEGER,
+    memory_count         INTEGER,
+    memory_last_order_id INTEGER,
+    memory_last_quantity INTEGER,
     CHECK (status = 'NEW' OR robot IS NOT NULL),
     CHECK (status <> 'NEW' OR (delivered = 'no' AND attempts_left > 0)),
     CHECK (status <> 'HELD' OR delivered = 'unknown'),
@@ -111,6 +119,22 @@ class Database:
                 raise
             connection.execute("COMMIT")
 
+    @contextmanager
+    def only_program(self):
+        """Refuse to run if another program is using this database.
+
+        Linux frees the lock by itself if the program is killed.
+        """
+        with open(f"{self.path}-lock", "w") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError(
+                    "another fleet program is already using "
+                    f"{self.path}"
+                ) from None
+            yield
+
     def add_order(self, order_id: int, quantity: int, station: str) -> None:
         with self._transaction() as connection:
             connection.execute(
@@ -149,13 +173,18 @@ class Database:
         order.assign()
         return order, row["station"]
 
-    def save_docking(self, order_id: int) -> None:
-        """Save delivered = 'unknown'. Call this just before docking."""
+    def save_docking(self, order_id: int, memory: StationMemory) -> None:
+        """Save delivered = 'unknown' and the station's memory.
+
+        Call this just before docking.
+        """
         with self._transaction() as connection:
             cursor = connection.execute(
-                "UPDATE orders SET delivered = 'unknown'"
+                "UPDATE orders SET delivered = 'unknown',"
+                " memory_boot_id = ?, memory_count = ?,"
+                " memory_last_order_id = ?, memory_last_quantity = ?"
                 " WHERE order_id = ? AND status = 'ASSIGNED'",
-                (order_id,),
+                (*astuple(memory), order_id),
             )
             _expect_one_row(cursor.rowcount, order_id, "ASSIGNED")
 
@@ -267,6 +296,34 @@ class Database:
                 " VALUES ('RESET_STATION', ?, ?)",
                 (station, utc_now()),
             )
+
+    def get_unfinished(
+        self,
+    ) -> list[tuple[Order, str, StationMemory | None]]:
+        """Return each ASSIGNED order, its station, and the station's
+        memory from before docking (None if it never docked).
+        """
+        unfinished = []
+        for row in self.get_orders():
+            if row["status"] != OrderStatus.ASSIGNED.value:
+                continue
+            order = Order(
+                row["order_id"],
+                row["quantity"],
+                status=OrderStatus.ASSIGNED,
+                delivered=Delivered(row["delivered"]),
+                attempts_left=row["attempts_left"],
+            )
+            memory = None
+            if order.delivered is Delivered.UNKNOWN:
+                memory = StationMemory(
+                    row["memory_boot_id"],
+                    row["memory_count"],
+                    row["memory_last_order_id"],
+                    row["memory_last_quantity"],
+                )
+            unfinished.append((order, row["station"], memory))
+        return unfinished
 
     def get_orders(self) -> list[dict]:
         """Return every order, in queue order."""
