@@ -18,12 +18,17 @@ if(SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(driver_lib src/modbus.cpp)
+add_library(driver_lib src/connection.cpp src/modbus.cpp)
 target_include_directories(driver_lib PUBLIC src)
 
 enable_testing()
 find_package(GTest REQUIRED)
+find_package(Threads REQUIRED)
 include(GoogleTest)
-add_executable(driver_tests tests/test_modbus.cpp)
-target_link_libraries(driver_tests driver_lib GTest::gtest_main)
+add_executable(driver_tests
+  tests/test_connection.cpp
+  tests/test_modbus.cpp
+)
+target_link_libraries(driver_tests
+  driver_lib GTest::gtest_main Threads::Threads)
 gtest_discover_tests(driver_tests)
