@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from demo.draw import BLUE, GREEN, ORANGE, RED
+from demo.draw import GREEN, ORANGE, RED, ROBOTS
 from demo.draw import DOCK_X, HOME_Y, QUEUE_X, STATION_Y, WAIT_X
 from demo.draw import draw, draw_frame, orders_at, robot_at, station_at
 from demo.record import CRASH_ORDER, RECORDING, STATIONS, record
@@ -126,4 +126,4 @@ def test_the_colors_with_a_meaning_survive_in_the_gif(tmp_path):
         for frame in range(gif.n_frames):
             gif.seek(frame)
             found |= {rgb for _, rgb in gif.convert("RGB").getcolors(99999)}
-    assert {color.getrgb(c) for c in (GREEN, ORANGE, RED, BLUE)} <= found
+    assert {color.getrgb(c) for c in (GREEN, ORANGE, RED, *ROBOTS[:2])} <= found

@@ -56,8 +56,10 @@ function show(status) {
   const counts = STATUSES.map(([key, title]) => {
     const box = document.createElement("div");
     const count = status.counts[key] ?? 0;
-    const color = count > 0 && (key === "HELD" || key === "FAILED") ? key : "";
-    box.append(element("dt", title), element("dd", count, color));
+    box.append(
+      element("dt", title),
+      element("dd", count, count > 0 ? key : ""),
+    );
     return box;
   });
   const actions = document.createElement("div");

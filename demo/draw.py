@@ -21,9 +21,10 @@ QUEUE_X, WAIT_X, DOCK_X, STATION_X = 210, 500, 660, 712
 STATION_Y = {"A": 158, "B": 300}
 HOME_Y = [162, 230, 298]
 
-BACK, PANEL, LINE = "#171a19", "#1f2523", "#39413e"
-TEXT, QUIET = "#e8ece9", "#9aa5a0"
-GREEN, ORANGE, RED, BLUE = "#5cc98b", "#f2a950", "#f0776a", "#6fa8ff"
+BACK, PANEL, LINE = "#000000", "#101010", "#383838"
+TEXT, QUIET = "#ffffff", "#a3a3a3"
+GREEN, ORANGE, RED = "#159947", "#d96a00", "#d91c2b"  # what a station does
+ROBOTS = ["#1f5fe0", "#8b2fd6", "#0a8a9e"]  # one color for each robot
 
 
 # ------------------------------------------------ what happens at one moment
@@ -138,6 +139,13 @@ def station_at(recording: dict, name: str, now: float) -> str:
 # ------------------------------------------------------------------ drawing
 
 
+def mix(back: str, front: str, part: float) -> str:
+    """A color between two others, like "#1f2523"."""
+    pairs = [(int(back[i:i + 2], 16), int(front[i:i + 2], 16))
+             for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(a + (b - a) * part):02x}" for a, b in pairs)
+
+
 def draw_frame(recording: dict, now: float):
     from PIL import Image, ImageDraw, ImageFont
 
@@ -161,42 +169,53 @@ def draw_frame(recording: dict, now: float):
     orders = orders_at(recording, now)
 
     text(24, 32, "Factory fleet", 24)
-    text(186, 34, "SIMULATED. No real robots or PLCs.", 15, ORANGE)
+    text(186, 34, "SIMULATED. No real robots or PLCs.", 15, "#f07d0a")
     text(WIDTH - 24, 34, f"{now:4.1f} s", 18, QUIET, "rm")
+
+    # The floor
+    for x in range(184, WIDTH - 10, 24):
+        for y in range(74, 376, 24):
+            pen.ellipse((x * 2 - 2, y * 2 - 2, x * 2 + 2, y * 2 + 2),
+                        mix(BACK, LINE, 0.7))
 
     # The orders that wait
     box(24, 66, 136, 306, PANEL, LINE)
     text(38, 88, "Orders waiting", 14, QUIET)
     for index, order in enumerate(orders["waiting"]):
         x, y = 38 + index % 2 * 56, 106 + index // 2 * 42
-        box(x, y, 50, 34, BACK, BLUE, 6)
+        box(x, y, 50, 34, LINE, None, 7)
         text(x + 25, y + 17, f"{order} {station_of[order]}", 14, TEXT, "mm")
 
     # The stations
     colors = {"READY": GREEN, "TRANSFER": ORANGE, "BLOCKED": RED}
     for name, y in STATION_Y.items():
         state = station_at(recording, name, now)
-        pen.line((440 * 2, (y + 34) * 2, STATION_X * 2, (y + 34) * 2),
-                 LINE, 4)
-        box(STATION_X, y - 50, 164, 100, PANEL, colors[state], 10, 3)
-        text(STATION_X + 82, y - 20, f"Station {name}", 18, TEXT, "mm")
-        text(STATION_X + 82, y + 14, state, 15, colors[state], "mm")
+        for x in range(440, STATION_X, 20):  # the lane
+            pen.line((x * 2, (y + 36) * 2, (x + 11) * 2, (y + 36) * 2),
+                     LINE, 5)
+        box(STATION_X, y - 50, 164, 100, mix(PANEL, colors[state], 0.15),
+            colors[state], 12, 3)
+        text(STATION_X + 82, y - 22, f"Station {name}", 18, TEXT, "mm")
+        box(STATION_X + 27, y + 2, 110, 28, colors[state], None, 14)
+        text(STATION_X + 82, y + 16, state, 15, TEXT, "mm")
 
     # The robots
-    for number, name in enumerate(recording["robots"], 1):
+    for number, name in enumerate(recording["robots"]):
         robot = robot_at(recording, name, now)
         x, y = robot["place"]
         crashed = robot["doing"] == "CRASHED"
-        color = RED if crashed else BLUE
-        box(x - 24, y - 16, 48, 40, BACK, color, 9, 3)
-        text(x, y + 4, f"R{number}", 15, color, "mm")
-        if robot["order"] is not None:
-            box(x - 17, y - 38, 34, 22, color, None, 5)
-            text(x, y - 27, robot["order"], 13, BACK, "mm")
+        color = RED if crashed else ROBOTS[number]
+        for wheel in (x - 17, x + 5):
+            box(wheel, y + 18, 12, 10, QUIET, None, 4)
+        box(x - 25, y - 15, 50, 38, color, BACK, 10, 2)
+        text(x, y + 4, f"R{number + 1}", 18, TEXT, "mm")
+        if robot["order"] is not None:  # the parts on top of it
+            box(x - 17, y - 40, 34, 23, LINE, QUIET, 5)
+            text(x, y - 28, robot["order"], 14, TEXT, "mm")
         if crashed:
-            text(x, y + 46, "driver crashed", 13, RED, "mm")
+            text(x, y + 48, "driver crashed", 14, "#f23a48", "mm")
         elif robot["doing"] in ("WAIT_TURN", "WAIT_READY"):
-            text(x, y + 46, "waits", 12, QUIET, "mm")
+            text(x, y + 48, "waits", 13, QUIET, "mm")
 
     # What happened
     notes = [note for note in recording["notes"] if note["time"] <= now]
@@ -221,13 +240,6 @@ def draw_frame(recording: dict, now: float):
     return image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
 
 
-def mix(back: str, front: str, part: float) -> str:
-    """A color between two others, like "#1f2523"."""
-    pairs = [(int(back[i:i + 2], 16), int(front[i:i + 2], 16))
-             for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(a + (b - a) * part):02x}" for a, b in pairs)
-
-
 def draw(recording: dict, picture: Path) -> None:
     from PIL import Image, ImageColor
 
@@ -236,15 +248,26 @@ def draw(recording: dict, picture: Path) -> None:
                                         recording["end"]))
               for index in range(count)]
     # All frames share the same colors, or they would flicker. The colors
-    # with a meaning, and their soft edges, are always part of them.
-    mixes = [BACK, PANEL, LINE, TEXT]
-    for color in (TEXT, QUIET, GREEN, ORANGE, RED, BLUE):
-        for back in (BACK, PANEL):
-            mixes += [mix(back, color, part / 14) for part in range(1, 15)]
+    # with a meaning are always part of them. The rest comes from pictures
+    # of the most important moments.
+    moments = [0.0, recording["end"]]
+    moments += [note["time"] + 0.2 for note in recording["notes"]]
+    samples = Image.new("RGB", (WIDTH, HEIGHT * len(moments)))
+    for index, moment in enumerate(moments):
+        samples.paste(draw_frame(recording, moment), (0, index * HEIGHT))
+    exact = [ImageColor.getrgb(color) for color in
+             (BACK, PANEL, LINE, TEXT, QUIET, GREEN, ORANGE, RED, *ROBOTS)]
+    found = samples.quantize(256 - len(exact)).getpalette()
+    others = [tuple(found[start:start + 3])
+              for start in range(0, len(found), 3)]
+    # A color that is almost the same would be used instead of the exact one.
+    others = [rgb for rgb in others if all(
+        max(abs(a - b) for a, b in zip(rgb, known)) > 8 for known in exact
+    )]
+    chosen = exact + others
+    chosen += [exact[0]] * (256 - len(chosen))
     colors = Image.new("P", (1, 1))
-    values = [value for color in dict.fromkeys(mixes)
-              for value in ImageColor.getrgb(color)]
-    colors.putpalette(values + values[:3] * (256 - len(values) // 3))
+    colors.putpalette([value for rgb in chosen for value in rgb])
     frames = [frame.quantize(palette=colors, dither=Image.Dither.NONE)
               for frame in frames]
     picture.parent.mkdir(exist_ok=True)

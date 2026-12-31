@@ -128,7 +128,9 @@ move `results/full` away first to measure everything again.
 
 ## How it works
 
-    SQLite (mock MES) <-> Fleet manager -> 1 to 5 robots <- Modbus TCP -> Stations
+![Architecture: the fleet program works between a SQLite database and two simulated
+PLC stations. The dashboard only reads the database, and an operator can reset a
+station](docs/architecture.svg)
 
 1. Orders wait in the database as NEW.
 2. A free robot takes the oldest order. Finding and assigning it is one

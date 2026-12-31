@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 610" width="1000" height="610" font-family="'Segoe UI', Ubuntu, 'Helvetica Neue', Arial, sans-serif" font-size="15" fill="#b5b5b5">
+  <title>Architecture of the simulated factory fleet</title>
+  <defs>
+    <marker id="to" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#b5b5b5"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="610" rx="14" fill="#000000"/>
+  <text x="30" y="46" font-size="25" font-weight="600" fill="#fff">Factory fleet: how it fits together</text>
+  <text x="970" y="45" text-anchor="end" fill="#e67300" font-weight="600">SIMULATED. No real robots or PLCs.</text>
+
+  <!-- database -->
+  <rect x="30" y="130" width="200" height="230" rx="12" fill="#06122b" stroke="#1f5fe0" stroke-width="2.5"/>
+  <text x="130" y="162" text-anchor="middle" font-size="18" font-weight="600" fill="#fff">SQLite database</text>
+  <text x="130" y="185" text-anchor="middle">small mock MES</text>
+  <g fill="#fff">
+    <text x="54" y="226">Orders</text>
+    <text x="54" y="254">Every attempt</text>
+    <text x="54" y="282">Time of every stage</text>
+    <text x="54" y="310">Operator actions</text>
+  </g>
+
+  <!-- fleet program -->
+  <rect x="310" y="80" width="340" height="370" rx="12" fill="#150722" stroke="#8b2fd6" stroke-width="2.5"/>
+  <text x="480" y="111" text-anchor="middle" font-size="18" font-weight="600" fill="#fff">Fleet program (Python)</text>
+  <rect x="332" y="126" width="296" height="108" rx="9" fill="#2b1145"/>
+  <text x="480" y="152" text-anchor="middle" font-size="16" font-weight="600" fill="#fff">Fleet manager</text>
+  <text x="480" y="177" text-anchor="middle">gives orders to free robots</text>
+  <text x="480" y="198" text-anchor="middle">one key for each station</text>
+  <text x="480" y="219" text-anchor="middle">retries and crash recovery</text>
+  <path d="M480 236V258" stroke="#b5b5b5" stroke-width="2" marker-end="url(#to)"/>
+  <g font-weight="600" text-anchor="middle" fill="#fff">
+    <rect x="332" y="262" width="52" height="42" rx="9" fill="#1f5fe0"/><text x="358" y="288">R1</text>
+    <rect x="393" y="262" width="52" height="42" rx="9" fill="#8b2fd6"/><text x="419" y="288">R2</text>
+    <rect x="454" y="262" width="52" height="42" rx="9" fill="#0a8a9e"/><text x="480" y="288">R3</text>
+    <rect x="515" y="262" width="52" height="42" rx="9" fill="#383838"/><text x="541" y="288" fill="#fff">R4</text>
+    <rect x="576" y="262" width="52" height="42" rx="9" fill="#383838"/><text x="602" y="288" fill="#fff">R5</text>
+  </g>
+  <text x="480" y="325" text-anchor="middle">1 to 5 simulated robots</text>
+  <path d="M480 333V354" stroke="#b5b5b5" stroke-width="2" marker-end="url(#to)"/>
+  <rect x="332" y="358" width="296" height="72" rx="9" fill="#2b1145"/>
+  <text x="480" y="385" text-anchor="middle" font-size="16" font-weight="600" fill="#fff">Station driver for each robot</text>
+  <text x="480" y="411" text-anchor="middle">Python, or a separate C++17 program</text>
+
+  <!-- stations -->
+  <rect x="780" y="110" width="190" height="136" rx="12" fill="#04200f" stroke="#159947" stroke-width="2.5"/>
+  <text x="875" y="142" text-anchor="middle" font-size="18" font-weight="600" fill="#fff">Station A</text>
+  <text x="875" y="165" text-anchor="middle">simulated PLC</text>
+  <text x="800" y="198" fill="#fff">Remembers last order</text>
+  <text x="800" y="224" fill="#fff">Watches the heartbeat</text>
+  <rect x="780" y="294" width="190" height="136" rx="12" fill="#04200f" stroke="#159947" stroke-width="2.5"/>
+  <text x="875" y="326" text-anchor="middle" font-size="18" font-weight="600" fill="#fff">Station B</text>
+  <text x="875" y="349" text-anchor="middle">simulated PLC</text>
+  <text x="800" y="382" fill="#fff">Remembers last order</text>
+  <text x="800" y="408" fill="#fff">Watches the heartbeat</text>
+
+  <!-- dashboard and operator -->
+  <rect x="30" y="490" width="200" height="86" rx="12" fill="#101010" stroke="#b5b5b5" stroke-width="2"/>
+  <text x="130" y="524" text-anchor="middle" font-size="18" font-weight="600" fill="#fff">Web dashboard</text>
+  <text x="130" y="551" text-anchor="middle">shows orders and faults</text>
+  <rect x="310" y="490" width="340" height="86" rx="12" fill="#2a1400" stroke="#e67300" stroke-width="2.5"/>
+  <text x="480" y="524" text-anchor="middle" font-size="18" font-weight="600" fill="#fff">Operator commands</text>
+  <text x="480" y="551" text-anchor="middle">decides when the software cannot be sure</text>
+
+  <!-- connections -->
+  <g fill="none" stroke="#b5b5b5" stroke-width="2.5">
+    <path d="M234 180H306" marker-start="url(#to)" marker-end="url(#to)"/>
+    <path d="M654 394H714V178H776" marker-start="url(#to)" marker-end="url(#to)"/>
+    <path d="M714 362H776" marker-end="url(#to)"/>
+    <path d="M130 486V364" marker-end="url(#to)"/>
+    <path d="M308 533H270V320H234" marker-end="url(#to)"/>
+    <path d="M652 533H875V434" marker-end="url(#to)"/>
+  </g>
+  <g text-anchor="middle" fill="#fff" font-weight="600">
+    <text x="270" y="168">SQL</text>
+    <rect x="666" y="256" width="96" height="30" rx="8" fill="#000000"/>
+    <text x="714" y="276">Modbus TCP</text>
+    <text x="762" y="522">resets a station</text>
+    <text x="142" y="430" text-anchor="start">only reads</text>
+  </g>
+  <text x="762" y="556" text-anchor="middle">Modbus TCP</text>
+</svg>
